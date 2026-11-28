@@ -1973,6 +1973,97 @@ static class Regole
         return ok;
     }
 
+    // ---- armatura vista dagli altri (A14r3b) ------------------------------------
+    //
+    // Quello che uno indossa lo vedono tutti: nello stato del giocatore che va
+    // agli altri (EntityState.Extra3) ci sono tipo e grado di ogni slot
+    // (PlayerArmorLook in shared). A indossa e toglie; B, nemico accanto a lui,
+    // deve leggere ogni volta il numero giusto, e A lo stesso nel proprio stato.
+    public static bool ArmaturaVistaDagliAltri(string tokenA, string tokenB, string host, int port)
+    {
+        Console.WriteLine("--- armatura vista dagli altri: tipo e grado di ogni pezzo arrivano a chi guarda");
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+
+        using var a = new Sonda(tokenA, host, port);
+        using var b = new Sonda(tokenB, host, port);
+        if (!a.AttendiPronta() || !b.AttendiPronta())
+        { Console.WriteLine("  FALLITA: le sonde non sono entrate in gioco"); return false; }
+
+        bool Aspetta(Func<bool> cosa, double secondi) =>
+            a.Attendi(() => { b.Attendi(() => true, 0.01); return cosa(); }, secondi);
+        void Pausa(double secondi) => Aspetta(() => false, secondi);
+
+        const float PX = -146f, PZ = 262f;   // vicino al punto delle prove delle armi, ma non sopra
+        a.Admin("setfaction 1");
+        b.Admin("setfaction 2");
+        a.Admin($"tp {PX.ToString(Inv)} {PZ.ToString(Inv)}");
+        b.Admin($"tp {(PX + 3f).ToString(Inv)} {PZ.ToString(Inv)}");
+        if (!Aspetta(() => Dist(a.X, a.Z, PX, PZ) < 1f && Dist(b.X, b.Z, PX + 3f, PZ) < 1f, 8))
+        { Console.WriteLine("  FALLITA: le sonde non sono arrivate al punto"); return false; }
+
+        // Da zero: A senza niente addosso.
+        foreach (var slot in new[] { EquipSlot.Head, EquipSlot.Body, EquipSlot.Legs })
+        { a.Togli(slot); Aspetta(() => a.Esito(113) != null, 3); }
+        a.Admin("clearinv");
+        Pausa(0.5);
+
+        int? Visto(Sonda chi) => chi.Visto(a.Id) is EntityState e ? e.Extra3 : null;
+        static string Leggi(int? look) => look is not int l ? "non visto" : l == 0 ? "niente" :
+            string.Join(" ", new[] { EquipSlot.Head, EquipSlot.Body, EquipSlot.Legs }
+                .Select(s => $"{s}={PlayerArmorLook.KindOf(l, s)}:{PlayerArmorLook.GradeOf(l, s)}"));
+        void Controlla(string quando, int atteso)
+        {
+            bool giusto = Aspetta(() => Visto(b) == atteso && Visto(a) == atteso, 5);
+            Console.WriteLine($"  {quando}: B vede [{Leggi(Visto(b))}], A si vede [{Leggi(Visto(a))}]");
+            if (!giusto) Male($"{quando}: atteso [{Leggi(atteso)}]");
+        }
+        Controlla("senza armatura", 0);
+
+        ulong Dai(string riga)
+        {
+            Pausa(0.15);
+            var r = a.ChiediAdmin(riga, "dai: ");
+            ulong id = r != null && ulong.TryParse(r.Split("id=").Last(), out var n) ? n : 0;
+            if (id == 0 || !Aspetta(() => { lock (a.Zaino) return a.Istanze.ContainsKey(id); }, 5))
+            { Male($"'{riga}' non ha dato il pezzo ({r ?? "nessuna risposta"})"); return 0; }
+            return id;
+        }
+        bool Equip(ulong id, EquipSlot? togli = null)
+        {
+            Pausa(0.15);
+            if (togli is EquipSlot sl) a.Togli(sl); else a.Indossa(id);
+            CommandResultMsg e = null;
+            Aspetta(() => (e = a.Esito(113)) != null, 5);
+            return e != null && e.Success;
+        }
+
+        ulong helm    = Dai("dai IronHelm raro");
+        ulong jacket  = Dai("dai LeatherJacket comune");
+        ulong greaves = Dai("dai BoneGreaves epico");
+        if (!ok) return false;
+
+        int testa = PlayerArmorLook.Pack(EquipSlot.Head, ArmorKind.Iron,    (byte)Grade.Rare);
+        int busto = PlayerArmorLook.Pack(EquipSlot.Body, ArmorKind.Leather, (byte)Grade.Common);
+        int gambe = PlayerArmorLook.Pack(EquipSlot.Legs, ArmorKind.Bone,    (byte)Grade.Epic);
+
+        if (!Equip(helm)) Male("indossare l'elmo e' stato rifiutato");
+        Controlla("con l'elmo di ferro raro", testa);
+        if (!Equip(jacket) || !Equip(greaves)) Male("indossare giacca e gambali e' stato rifiutato");
+        Controlla("con elmo, giacca e gambali", testa | busto | gambe);
+        if (!Equip(0, EquipSlot.Head)) Male("togliere l'elmo e' stato rifiutato");
+        Controlla("tolto l'elmo", busto | gambe);
+        if (!Equip(0, EquipSlot.Body) || !Equip(0, EquipSlot.Legs)) Male("togliere giacca e gambali e' stato rifiutato");
+        Controlla("tolto tutto", 0);
+
+        // Si lascia l'account pulito per chi viene dopo.
+        a.Admin("clearinv");
+        Pausa(0.3);
+
+        if (ok) Console.WriteLine("  OK: chi guarda vede tipo e grado di ogni pezzo indossato, e il cambio quando si toglie");
+        return ok;
+    }
+
     // ---- statistiche in partita (A14e2) ----------------------------------------------
     //
     // Le statistiche dell'armatura (e dei rituali) ora cambiano la partita:

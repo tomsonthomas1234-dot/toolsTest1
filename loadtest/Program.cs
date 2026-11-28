@@ -136,6 +136,7 @@ if (modoRegole)
         ("comandi di prova abilita",() => Regole.ComandiDiProvaAbilita(tokens[1], host, port)),
         ("bastone e scudo",         () => Regole.BastoneEScudo(tokens[1], host, port)),
         ("armature",                () => Regole.Armature(tokens[1], host, port)),
+        ("armatura vista dagli altri", () => Regole.ArmaturaVistaDagliAltri(tokens[1], tokens[0], host, port)),
         ("mangiare cura",           () => Regole.MangiareCura(tokens[1], host, port)),
         ("bauli",                   () => Regole.Bauli(tokens[1], host, port)),
         ("agricoltura",             () => Regole.Agricoltura(tokens[1], host, port)),
