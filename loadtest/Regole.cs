@@ -2075,6 +2075,116 @@ static class Regole
         return ok;
     }
 
+    // ---- stati visti dagli altri (A14r4d) ---------------------------------------
+    //
+    // Chi guarda deve vedere se un giocatore e stordito, rallentato, immobile,
+    // ha una barriera, dorme o e in prigione: sei bit nei Flags del suo stato
+    // (PlayerFlags in shared). A (fazione 1) subisce gli stati col comando
+    // "effetto"; B, nemico accanto a lui, e A stesso devono leggere ogni volta
+    // i bit giusti e solo quelli, e vederli sparire quando lo stato finisce:
+    // da solo, con "azzera", o per un pugno di B (barriera consumata, sveglia).
+    public static bool StatiVistiDagliAltri(string tokenA, string tokenB, string host, int port)
+    {
+        Console.WriteLine("--- stati visti dagli altri: stordito, rallentato, immobile, barriera, sonno, prigione");
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+
+        using var a = new Sonda(tokenA, host, port);
+        using var b = new Sonda(tokenB, host, port);
+        if (!a.AttendiPronta() || !b.AttendiPronta())
+        { Console.WriteLine("  FALLITA: le sonde non sono entrate in gioco"); return false; }
+
+        bool Aspetta(Func<bool> cosa, double secondi) =>
+            a.Attendi(() => { b.Attendi(() => true, 0.01); return cosa(); }, secondi);
+        void Pausa(double secondi) => Aspetta(() => false, secondi);
+
+        const float PX = -178f, PZ = 262f;   // lontano dalle altre prove delle armi
+        a.Admin("setfaction 1"); b.Admin("setfaction 2");
+        foreach (var s in new[] { a, b })
+        {
+            s.Admin("clearinv");
+            s.Admin("effetto azzera");
+            s.Dotazione(ItemType.None, ItemType.None, SideItemType.None);
+        }
+        a.Admin($"tp {PX.ToString(Inv)} {PZ.ToString(Inv)}");
+        b.Admin($"tp {(PX + 1f).ToString(Inv)} {PZ.ToString(Inv)}");
+        if (!Aspetta(() => Dist(a.X, a.Z, PX, PZ) < 0.5f && Dist(b.X, b.Z, PX + 1f, PZ) < 0.5f, 8))
+        { Console.WriteLine("  FALLITA: le sonde non sono arrivate al punto"); return false; }
+
+        const uint Tutti = PlayerFlags.Stunned | PlayerFlags.Slowed | PlayerFlags.Rooted |
+                           PlayerFlags.Barrier | PlayerFlags.Asleep | PlayerFlags.Imprisoned;
+        static string Leggi(uint? f) => f is not uint v ? "non visto" : v == 0 ? "niente" : string.Join("+", new[]
+            {
+                (PlayerFlags.Stunned, "stordito"), (PlayerFlags.Slowed, "rallentato"), (PlayerFlags.Rooted, "immobile"),
+                (PlayerFlags.Barrier, "barriera"), (PlayerFlags.Asleep, "sonno"), (PlayerFlags.Imprisoned, "prigione"),
+            }.Where(x => (v & x.Item1) != 0).Select(x => x.Item2));
+        uint? Visti(Sonda chi) => chi.Visto(a.Id) is EntityState e ? e.Flags & Tutti : null;
+        void Controlla(string quando, uint atteso, double entro = 3)
+        {
+            bool giusto = Aspetta(() => Visti(b) == atteso && Visti(a) == atteso, entro);
+            Console.WriteLine($"  {quando}: B vede [{Leggi(Visti(b))}], A si vede [{Leggi(Visti(a))}]");
+            if (!giusto) Male($"{quando}: atteso [{Leggi(atteso)}]");
+        }
+        void Effetto(string riga)
+        {
+            Pausa(0.15);
+            var r = a.ChiediAdmin("effetto " + riga, "effetto: ");
+            if (r == null || r.Contains("errore")) Male($"'effetto {riga}' non e' riuscito ({r ?? "nessuna risposta"})");
+        }
+        // Un pugno solo o due: basta a consumare 1 punto di barriera o a svegliare.
+        void Pugno() { b.Colpisci(0.4); Pausa(0.3); }
+        float VitaA() => b.Stato(a.Id).Vita;
+
+        Controlla("all'inizio", 0);
+
+        // Stordito, e finisce da solo.
+        Effetto("stordisci 2");
+        Controlla("stordito per 2 s", PlayerFlags.Stunned, 1.5);
+        Controlla("passati i 2 s", 0, 4);
+
+        // Immobile e rallentato insieme; "azzera" li toglie.
+        Effetto("immobile 30");
+        Effetto("rallenta 40 30");
+        Controlla("immobile e rallentato", PlayerFlags.Rooted | PlayerFlags.Slowed);
+        Effetto("azzera");
+        Controlla("dopo azzera", 0);
+
+        // La barriera grossa regge il pugno, quella da 1 punto si rompe.
+        Effetto("barriera 500 30");
+        Controlla("con una barriera da 500", PlayerFlags.Barrier);
+        Pugno();
+        Controlla("barriera da 500 dopo un pugno", PlayerFlags.Barrier);
+        Effetto("azzera");
+        Effetto("barriera 1 30");
+        Controlla("con una barriera da 1", PlayerFlags.Barrier);
+        Pugno();
+        Controlla("barriera da 1 dopo un pugno", 0);
+
+        // Chi dorme e anche stordito; il colpo lo sveglia e toglie i due bit.
+        Effetto("sonno 30");
+        Controlla("addormentato", PlayerFlags.Asleep | PlayerFlags.Stunned);
+        Pugno();
+        Controlla("svegliato da un pugno", 0);
+
+        // In prigione: il pugno non toglie niente e il bit resta fino alla fine.
+        Effetto("prigione 4");
+        Controlla("in prigione per 4 s", PlayerFlags.Imprisoned | PlayerFlags.Stunned, 1.5);
+        float prima = VitaA();
+        Pugno();
+        float dopo = VitaA();
+        Console.WriteLine($"  pugno a chi e in prigione: vita {prima} -> {dopo}");
+        if (dopo < prima) Male("chi e in prigione ha preso danno");
+        if (Visti(b) != (PlayerFlags.Imprisoned | PlayerFlags.Stunned)) Male("il pugno non doveva togliere la prigione");
+        Controlla("finita la prigione", 0, 6);
+
+        // Si lascia tutto pulito per chi viene dopo.
+        a.Admin("effetto azzera");
+        Pausa(0.3);
+
+        if (ok) Console.WriteLine("  OK: chi guarda vede i sei stati quando ci sono e li vede sparire quando finiscono");
+        return ok;
+    }
+
     // ---- abilita viste partire (A14r4a) -----------------------------------------
     //
     // Per gli effetti visivi il client deve sapere quando un giocatore usa

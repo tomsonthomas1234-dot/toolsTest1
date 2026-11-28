@@ -184,6 +184,7 @@ if (modoRegole)
         ("abilita della spada",     () => Regole.AbilitaDellaSpada(tokens[1], tokens[0], tokens[4], host, port)),
         ("abilita viste partire",   () => Regole.AbilitaVistePartire(tokens[1], tokens[0], tokens[4], host, port)),
         ("effetti a tempo",         () => Regole.EffettiATempo(tokens[1], tokens[0], host, port)),
+        ("stati visti dagli altri", () => Regole.StatiVistiDagliAltri(tokens[1], tokens[0], host, port)),
         ("resto della spada",       () => Regole.RestoDellaSpada(tokens[1], tokens[0], tokens[4], host, port)),
         ("lancia",                  () => Regole.Lancia(tokens[1], tokens[0], tokens[4], host, port)),
         ("arco",                    () => Regole.Arco(tokens[1], tokens[0], tokens[4], host, port)),
