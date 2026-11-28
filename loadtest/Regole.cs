@@ -11425,11 +11425,16 @@ static class Regole
             Pausa(0.3);
             return prima - Vita(vittima);
         }
-        // Quanto cammina A verso +X in 1 s.
+        // Quanto cammina A verso +X in PassoSecondi s. Il server muove a
+        // tick (1/30 di s) e quanti tick di cammino arrivano dipende dai tempi
+        // della rete: uno in piu o in meno vale il 3% su 1 s, abbastanza per
+        // far uscire il rapporto di Viandante dai limiti (P8). Su 3 s pesa un
+        // terzo.
+        const double PassoSecondi = 3.0;
         float Passo()
         {
             var p0 = Pos(StatoDiA());
-            a.Cammina(1f, 0f, 1.0);
+            a.Cammina(1f, 0f, PassoSecondi);
             a.Cammina(0f, 0f, 0.1);
             Pausa(0.2);
             var p1 = Pos(StatoDiA());
@@ -11497,19 +11502,24 @@ static class Regole
             Console.WriteLine($"  Evasione, sette colpi di B: {string.Join(" ", colpi)} (attesi sei da 22 e il settimo da 0)");
             if (colpi.Take(6).Any(c => c != 22f) || colpi[6] != 0f) Male("con Evasione il settimo colpo ricevuto deve mancare, gli altri no");
 
-            // 5. Viandante: subito dopo un colpo il passo e quello normale;
-            //    dopo 5 s senza combattere +10%.
+            // 5. Viandante: subito dopo un colpo niente; dopo 5 s senza
+            //    combattere il passo +10%. Il passo normale si misura senza
+            //    passiva: misurato dopo il colpo, con 3 s di cammino si
+            //    arriverebbe vicino ai 5 s e Viandante potrebbe accendersi a
+            //    meta misura (P8).
+            Tp(b, PX, PZ + 10f);
+            Passiva(AbilityId.None);
+            float passoSenza = Passo();
+            Tp(a, PX, PZ); Tp(b, PX + 1.5f, PZ);
             Passiva(AbilityId.ExplorerWayfarer);
             Colpo(a, b);
             Contiene("Viandante, A subito dopo un colpo", StatoDiA(), "viandante", deve: false);
             Tp(b, PX, PZ + 10f);
-            float passoSenza = Passo();
-            Tp(a, PX, PZ);
             Pausa(5.5);
             Contiene("Viandante, A dopo 5 s senza combattere", StatoDiA(), "viandante+10");
             float passoCon = Passo();
             float rapporto = passoSenza > 0f ? passoCon / passoSenza : 0f;
-            Console.WriteLine($"  Viandante, passo in 1 s: {passoSenza:F2} m dopo il colpo, {passoCon:F2} m dopo 5 s (rapporto {rapporto:F2}, atteso circa 1,10)");
+            Console.WriteLine($"  Viandante, passo in {PassoSecondi:F0} s: {passoSenza:F2} m senza passiva, {passoCon:F2} m dopo 5 s (rapporto {rapporto:F2}, atteso circa 1,10)");
             if (!(rapporto > 1.04f && rapporto < 1.18f)) Male("con Viandante il passo dopo 5 s senza combattere deve crescere del 10% circa");
             Tp(a, PX, PZ); Tp(b, PX + 1.5f, PZ);
 
