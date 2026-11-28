@@ -6203,10 +6203,9 @@ static class Regole
                 ps[i].Admin($"setfaction {(i < 5 ? 1 : 2)}");
             }
             // --- dentro non nasce niente (Tommaso, A1a3c2a). Prima di spostarlo:
-            // l'angolo scelto alla nascita del mondo e' vuoto, mentre negli
-            // altri tre uno dei quaranta cristalli di partenza cade sempre
-            // dentro il cerchio. Poi si sposta nell'angolo 0, e anche li' si fa
-            // sgombero.
+            // l'angolo scelto alla nascita del mondo e' vuoto, e le vene di
+            // cristallo non nascono in nessuno dei quattro (A9a). Poi si sposta
+            // nell'angolo 0, e anche li' si fa sgombero.
             int RisorseDentro(int angolo)
             {
                 float cx = (angolo == 0 || angolo == 3 ? 1f : -1f) * CentroXZ;
@@ -6215,7 +6214,7 @@ static class Regole
                 capo.Attendi(() => Dist(capo.X, capo.Z, cx, cz) < 2f, 6);
                 capo.Attendi(() => false, 1.5);
                 lock (capo.Mondo) return capo.Mondo.Values.Count(e =>
-                    (e.Type == EntityType.Crystal || e.Type.ToString().EndsWith("Node")) &&
+                    (e.Type == EntityType.CrystalVein || e.Type.ToString().EndsWith("Node")) &&
                     Dist(e.X, e.Z, cx, cz) <= 8f);
             }
             var perAngolo = Enumerable.Range(0, 4).Select(RisorseDentro).ToArray();
@@ -7230,11 +7229,6 @@ static class Regole
     // c'e' ancora, dopo altri 7 e' finita. Il riavvio a meta' era lo prova la
     // persistenza, con sonda0003.
 
-    static int CristalliVisti(Sonda s)
-    {
-        lock (s.Mondo) return s.Mondo.Values.Count(e => e.Type == EntityType.Crystal);
-    }
-
     public static bool EraRigogliosa(string token, string host, int port)
     {
         Console.WriteLine("--- era rigogliosa: doppio sull'isola centrale, niente fuori, finisce da sola in 14 giorni");
@@ -7246,39 +7240,27 @@ static class Regole
         s.Admin("setvitality 1");
         s.Admin("clearinv");
 
-        // I cristalli nuovi nascono a ondate vicino al centro, su una griglia di
-        // 2,5: ci si mette fra quattro punti della griglia, cosi' la sonda non ne
-        // raccoglie nessuno passandoci sopra.
         s.Admin("tp 1.25 11.25");
         s.Attendi(() => Dist(s.X, s.Z, 1.25f, 11.25f) < 2f, 8);
 
-        // I cristalli si contano sul server, non a vista. Il server manda solo
-        // le 32 entita' piu' vicine: con una ventina di cristalli gia' in vista
-        // prima dell'era, "dieci in piu'" sfiorava quel tetto, e la prova
-        // passava o falliva a seconda di cosa c'era attorno (backlog P0:
-        // fallita anche su main). Il comando "contacristalli" risponde col
-        // numero vero: 40 in equilibrio, 80 nell'era.
-        //
-        // Si parte da zero: la prova della riparazione ha gia' aperto un'era,
-        // e i cristalli in piu' restano a terra anche dopo. In 20 secondi di
-        // equilibrio le ondate da 5 tornano al tetto di 40 e si fermano.
-        s.Admin("contacristalli azzera");
-        s.Attendi(() => false, 20);
-        int cristalliPrima = s.ContaCristalli();
+        // Le vene si contano sul server (A9a): nell'era sull'isola centrale ce
+        // ne sono il doppio, altrove no. La prova della riparazione ha gia'
+        // aperto un'era: le vene in piu' rimaste si tolgono prima.
+        s.Admin("vene togli-era");
+        var venePrima = s.ChiediAdmin("vene", "vene: ");
 
         s.Admin("setvitality 1.25");
         if (!s.Attendi(() => s.HaEvento(WorldEventKind.BloomBegins), 6))
         { Console.WriteLine("  FALLITA: l'era rigogliosa non e' cominciata"); s.Admin("setvitality 1"); return false; }
 
-        // Un'ondata doppia ogni 2 secondi finche' non ce ne sono 80: in 12
-        // secondi ci si arriva.
-        s.Attendi(() => false, 12);
-        int cristalliDopo = s.ContaCristalli();
-        Console.WriteLine($"  cristalli a terra: {cristalliPrima} in equilibrio, {cristalliDopo} dopo 12 secondi di era rigogliosa");
-        if (cristalliPrima < 0 || cristalliDopo < 0)
-        { Console.WriteLine("  FALLITA: il server non ha detto quanti cristalli ci sono"); ok = false; }
-        else if (cristalliPrima < 40 || cristalliPrima > 44 || cristalliDopo < 80)
-        { Console.WriteLine("  FALLITA: nell'era rigogliosa i cristalli a terra non sono raddoppiati"); ok = false; }
+        s.Attendi(() => false, 3);
+        var veneDopo = s.ChiediAdmin("vene", "vene: ");
+        Console.WriteLine($"  vene in equilibrio: {venePrima}");
+        Console.WriteLine($"  vene nell'era:      {veneDopo}");
+        if (venePrima == null || !venePrima.Contains("fazione 100/0/0, intermedie 144/36/0, centro 0/9/3,"))
+        { Console.WriteLine("  FALLITA: prima dell'era le vene non sono quelle attese"); ok = false; }
+        if (veneDopo == null || !veneDopo.Contains("fazione 100/0/0, intermedie 144/36/0, centro 0/18/6,"))
+        { Console.WriteLine("  FALLITA: nell'era le vene del centro non sono raddoppiate (o e' cambiato il resto)"); ok = false; }
 
         // Un nodo di ferro e uno di pietra piantati d'ufficio, la' dove sta la
         // sonda: prima fuori dall'isola centrale, poi dentro.
@@ -7410,6 +7392,24 @@ static class Regole
         Console.WriteLine($"  dopo 14 giorni: era finita={finita}, un colpo da' {ferroDopo} ferro");
         if (!finita)        { Console.WriteLine("  FALLITA: dopo 14 giorni l'era rigogliosa non e' finita"); ok = false; }
         if (ferroDopo != 1) { Console.WriteLine("  FALLITA: finita l'era il ferro non torna a uno"); ok = false; }
+
+        // Finita l'era, le vene in piu' ancora piene restano; quella che si
+        // scava se ne va e non ricresce (A9a).
+        var trovata = s.ChiediAdmin("vene trova 2 era", "vena: ");
+        if (!LeggiVena(trovata, out ulong idEra, out float ex, out float ez))
+        { Console.WriteLine("  FALLITA: finita l'era non resta nessuna vena in piu' piena"); ok = false; }
+        else
+        {
+            s.Admin($"tp {ex.ToString(Inv)} {ez.ToString(Inv)}");
+            s.Attendi(() => Dist(s.X, s.Z, ex, ez) < 1f, 8);
+            s.Raccogli(idEra);
+            s.Attendi(() => false, 2.5);
+            var stato = s.ChiediAdmin($"vene stato {idEra}", "stato vena: ");
+            Console.WriteLine($"  vena dell'era scavata a era finita: {stato}");
+            if (stato != "assente")
+            { Console.WriteLine("  FALLITA: la vena in piu' scavata a era finita non se n'e' andata"); ok = false; }
+        }
+        s.Admin("vene togli-era");
 
         // Si rimette tutto com'era, anche se qualcosa sopra e' fallito.
         Ripulisci();
@@ -13861,6 +13861,129 @@ static class Regole
         if (ok) Console.WriteLine("  OK: il muro di cenere ferma il passo e le frecce dei nemici, e lascia passare chi l'ha fatto");
         return ok;
     }
+    // ---- le vene di cristallo col grado (A9a) ----------------------------------
+    //
+    // Al posto dei cristalli senza grado: vene da scavare, il grado dipende
+    // dall'isola, danno un cristallo solo, ricrescono in 15 minuti a terra piena,
+    // piu' lente sulla terra ferita, mai sulla terra morta. Il doppio al centro
+    // nell'era rigogliosa lo prova "era rigogliosa".
+
+    /// Legge "id 40012, x -3.50, z 8.25" (risposta di "vene trova").
+    static bool LeggiVena(string riga, out ulong id, out float x, out float z)
+    {
+        id = 0; x = z = 0f;
+        var p = riga?.Split(", ");
+        return p is { Length: 3 } &&
+               ulong.TryParse(p[0].Substring(3), out id) &&
+               float.TryParse(p[1].Substring(2), System.Globalization.NumberStyles.Float, Inv, out x) &&
+               float.TryParse(p[2].Substring(2), System.Globalization.NumberStyles.Float, Inv, out z);
+    }
+
+    public static bool VeneDiCristallo(string token, string host, int port)
+    {
+        Console.WriteLine("--- vene di cristallo: il grado secondo l'isola, una a una, ricrescono con la terra");
+
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+
+        bool ok = true;
+        s.Admin("setvitality 1");
+        s.Admin("clearinv");
+
+        var conto = s.ChiediAdmin("vene", "vene: ");
+        Console.WriteLine($"  vene (Comuni/Rare/Epiche): {conto}");
+        if (conto == null || !conto.Contains("fazione 100/0/0, intermedie 144/36/0, centro 0/9/3,"))
+        { Console.WriteLine("  FALLITA: le vene per zona non sono quelle decise"); ok = false; }
+        if (conto == null || !conto.EndsWith("santuario 0, vecchi 0"))
+        { Console.WriteLine("  FALLITA: vene dentro il santuario, o cristalli senza grado ancora a terra"); ok = false; }
+
+        int Cristalli(byte grado)
+        {
+            lock (s.Zaino) return s.Zaino.TryGetValue((ItemType.Crystal, grado), out int n) ? n : 0;
+        }
+
+        // Secondi alla ricrescita, -1 se la vena e' piena o non c'e'.
+        int FraQuanto(ulong id)
+        {
+            var r = s.ChiediAdmin($"vene stato {id}", "stato vena: ");
+            if (r == null || !r.StartsWith("piena no")) return -1;
+            return int.TryParse(r.Substring(r.LastIndexOf(' ') + 1), out int n) ? n : -1;
+        }
+
+        // Va sulla vena piena piu' vicina di quel grado, la vede e la scava.
+        ulong Scava(byte grado)
+        {
+            var r = s.ChiediAdmin($"vene trova {grado}", "vena: ");
+            if (!LeggiVena(r, out ulong id, out float x, out float z))
+            { Console.WriteLine($"  FALLITA: nessuna vena di grado {grado} ({r})"); return 0; }
+            s.Admin($"tp {x.ToString(Inv)} {z.ToString(Inv)}");
+            if (!s.Attendi(() => Dist(s.X, s.Z, x, z) < 1f && s.Visto(id) is { Extra0: > 0.99f }, 12))
+            { Console.WriteLine($"  FALLITA: la vena {id} di grado {grado} non si vede piena"); return 0; }
+            var vista = s.Visto(id);
+            if (vista.Type != EntityType.CrystalVein || (int)vista.Extra3 != grado)
+            { Console.WriteLine($"  FALLITA: la vena {id} arriva come {vista.Type} di grado {vista.Extra3}"); return 0; }
+
+            int prima = Cristalli(grado);
+            s.Raccogli(id);
+            s.Attendi(() => Cristalli(grado) > prima, 4);
+            s.Attendi(() => false, 0.8);
+            s.Raccogli(id);   // gia' vuota: non deve dare altro
+            bool vuota = s.Attendi(() => s.Visto(id) is { Extra0: < 0.01f }, 4);
+            s.Attendi(() => false, 0.8);
+            int presi = Cristalli(grado) - prima;
+            Console.WriteLine($"  vena {id} di grado {grado}: due colpi, {presi} cristalli, a video {(vuota ? "vuota" : "ANCORA PIENA")}");
+            if (presi != 1 || !vuota) { Console.WriteLine("  FALLITA: una vena deve dare un cristallo solo e restare vuota"); ok = false; }
+            return id;
+        }
+
+        try
+        {
+            ulong comune = Scava(1), rara = Scava(2), epica = Scava(3);
+            if (comune == 0 || rara == 0 || epica == 0) return false;
+
+            int fra = FraQuanto(comune);
+            Console.WriteLine($"  a terra piena ricresce fra {fra} s");
+            if (fra < 870 || fra > 900) { Console.WriteLine("  FALLITA: attesi 15 minuti"); ok = false; }
+
+            s.Admin("vene matura");
+            s.Attendi(() => false, 2.5);
+            if (FraQuanto(comune) != -1 || FraQuanto(epica) != -1)
+            { Console.WriteLine("  FALLITA: scaduto il tempo le vene non sono ricresciute"); ok = false; }
+
+            // Terra a meta': ci mette il doppio.
+            s.Admin("setvitality 0.5");
+            ulong ferita = Scava(1);
+            int fraFerita = FraQuanto(ferita);
+            Console.WriteLine($"  con la terra al 50% ricresce fra {fraFerita} s");
+            if (fraFerita < 1760 || fraFerita > 1800) { Console.WriteLine("  FALLITA: attesi 30 minuti"); ok = false; }
+
+            // Terra morta: anche a tempo scaduto non torna. Guarita, si'.
+            s.Admin("setvitality 0.02");
+            s.Admin("vene matura");
+            s.Attendi(() => false, 2.5);
+            int fraMorta = FraQuanto(ferita);
+            Console.WriteLine($"  sulla terra morta, a tempo scaduto: {(fraMorta < 0 ? "RICRESCIUTA" : $"ancora vuota, ricontrolla fra {fraMorta} s")}");
+            if (fraMorta < 0) { Console.WriteLine("  FALLITA: sulla terra morta la vena e' ricresciuta"); ok = false; }
+
+            s.Admin("setvitality 1");
+            s.Admin("vene matura");
+            s.Attendi(() => false, 2.5);
+            if (FraQuanto(ferita) != -1)
+            { Console.WriteLine("  FALLITA: guarita la terra la vena non e' tornata"); ok = false; }
+        }
+        finally
+        {
+            s.Admin("setvitality 1");
+            s.Admin("vene matura");
+            s.Admin("clearinv");
+            s.Admin("tp 30 30");
+            s.Attendi(() => false, 2);
+        }
+
+        if (ok) Console.WriteLine("  OK: ogni zona il suo grado, un cristallo per vena, ricrescita secondo la terra");
+        return ok;
+    }
+
     static readonly System.Globalization.CultureInfo Inv =
         System.Globalization.CultureInfo.InvariantCulture;
 }
