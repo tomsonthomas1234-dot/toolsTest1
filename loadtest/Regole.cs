@@ -167,6 +167,10 @@ sealed class Sonda : IDisposable
     public volatile UniquesStateMsg Doni;
     public int DoniRicevuti;
 
+    /// Le abilita viste partire (AbilityCast, A14r4a), in ordine di arrivo.
+    /// Sotto lock (Lanci).
+    public readonly List<AbilityCastMsg> Lanci = new();
+
     /// Lo stato delle abilita in una riga secondo il server (comando admin
     /// "abilita", piu' eventuali argomenti); null se la risposta non arriva.
     public string AbilitaInRiga(string argomenti = "") =>
@@ -519,6 +523,13 @@ sealed class Sonda : IDisposable
                         Indossati = MessagePack.MessagePackSerializer.Deserialize<EquipmentStateMsg>(env.Payload);
                         Interlocked.Increment(ref IndossatiRicevuti);
                         break;
+
+                    case NetMsgType.AbilityCast:
+                    {
+                        var l = MessagePack.MessagePackSerializer.Deserialize<AbilityCastMsg>(env.Payload);
+                        lock (Lanci) Lanci.Add(l);
+                        break;
+                    }
 
                     case NetMsgType.ConsumeResult:
                         UltimoConsumo = MessagePack.MessagePackSerializer
@@ -2061,6 +2072,119 @@ static class Regole
         Pausa(0.3);
 
         if (ok) Console.WriteLine("  OK: chi guarda vede tipo e grado di ogni pezzo indossato, e il cambio quando si toglie");
+        return ok;
+    }
+
+    // ---- abilita viste partire (A14r4a) -----------------------------------------
+    //
+    // Per gli effetti visivi il client deve sapere quando un giocatore usa
+    // un'abilita: il messaggio AbilityCast. A (fazione 1, spada) usa le
+    // abilita; B, nemico a 3 m, deve vederle partire; C, alleato, prima sta
+    // lontano (non deve ricevere niente) e poi accanto. Un uso rifiutato non
+    // manda niente. Da invisibile, A non si tradisce col nemico B, ma l'alleato
+    // C lo vede ancora. Dopo l'Affondo la posizione nel messaggio e quella
+    // d'arrivo.
+    public static bool AbilitaVistePartire(string tokenA, string tokenB, string tokenC, string host, int port)
+    {
+        Console.WriteLine("--- abilita viste partire: chi vede chi la usa lo sa, solo se parte davvero");
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+
+        using var a = new Sonda(tokenA, host, port);
+        using var b = new Sonda(tokenB, host, port);
+        using var c = new Sonda(tokenC, host, port);
+        if (!a.AttendiPronta() || !b.AttendiPronta() || !c.AttendiPronta())
+        { Console.WriteLine("  FALLITA: le sonde non sono entrate in gioco"); return false; }
+
+        static byte[] P<T>(T v) => MessagePack.MessagePackSerializer.Serialize(v);
+        bool Aspetta(Func<bool> cosa, double secondi) =>
+            a.Attendi(() => { b.Attendi(() => true, 0.01); c.Attendi(() => true, 0.01); return cosa(); }, secondi);
+        void Pausa(double secondi) => Aspetta(() => false, secondi);
+        void Tp(Sonda s, float x, float z)
+        {
+            s.Admin($"tp {x.ToString(Inv)} {z.ToString(Inv)}");
+            Aspetta(() => Dist(s.X, s.Z, x, z) < 0.5f, 6);
+            s.Cammina(0f, 0f, 0.1);
+        }
+        CommandResultMsg Usa(AbilityId id, float yaw)
+        {
+            Pausa(0.15);
+            a.Comando(114, CommandType.UseAbility, P(new UseAbilityCommand { Ability = id, Yaw = yaw }));
+            CommandResultMsg r = null;
+            Aspetta(() => (r = a.Esito(114)) != null, 5);
+            return r;
+        }
+        static string Esito(CommandResultMsg r) => r == null ? "nessuna risposta" : r.Success ? "riuscito" : "rifiutato " + r.ErrorCode;
+        List<AbilityCastMsg> Di(Sonda s) { lock (s.Lanci) return s.Lanci.ToList(); }
+        void Svuota() { foreach (var s in new[] { a, b, c }) lock (s.Lanci) s.Lanci.Clear(); }
+        string Leggi(Sonda s) => string.Join(" ", Di(s).Select(l =>
+            $"{l.Ability}(di {(l.CasterId == a.Id ? "A" : l.CasterId.ToString())}, liv {l.Level}, " +
+            $"{l.X.ToString("F1", Inv)};{l.Z.ToString("F1", Inv)}, yaw {l.Yaw.ToString("F0", Inv)})")) is var t && t.Length > 0 ? t : "niente";
+
+        // Lontano dalle altre prove delle armi.
+        const float PX = -160f, PZ = 240f, LontanoX = -400f;
+        a.Admin("setfaction 1"); b.Admin("setfaction 2"); c.Admin("setfaction 1");
+        foreach (var s in new[] { a, b, c }) { s.Admin("clearinv"); s.Admin("effetto azzera"); }
+        a.Admin("abilita azzera");
+        a.Dotazione(ItemType.None, ItemType.None, SideItemType.None);
+        Tp(a, PX, PZ); Tp(b, PX + 3f, PZ); Tp(c, LontanoX, PZ);
+        a.Admin("give StoneSword 1");
+        Aspetta(() => a.Quanti(ItemType.StoneSword) >= 1 || a.Istanze.Values.Any(v => v.Tipo == ItemType.StoneSword), 5);
+        a.Dotazione(ItemType.StoneSword, ItemType.None, SideItemType.None);
+        a.Posizione(0);
+        Pausa(0.5);
+        Svuota();
+
+        // 1. Parata verso B: la vedono A e B, non C che sta a 240 m.
+        var r1 = Usa(AbilityId.SwordParry, 90f);
+        Console.WriteLine($"  Parata: {Esito(r1)}");
+        if (r1 == null || !r1.Success) { Male("la Parata e' stata rifiutata"); return false; }
+        bool giusto(AbilityCastMsg l, AbilityId id, float x, float z, float yaw) =>
+            l.CasterId == a.Id && l.Ability == id && l.Level == 1 && Dist(l.X, l.Z, x, z) < 1f && MathF.Abs(l.Yaw - yaw) < 0.5f;
+        bool arrivati = Aspetta(() => Di(a).Count >= 1 && Di(b).Count >= 1, 3);
+        Pausa(0.8);
+        Console.WriteLine($"  A vede [{Leggi(a)}]; B vede [{Leggi(b)}]; C lontano vede [{Leggi(c)}]");
+        if (!arrivati) Male("la Parata non e' arrivata ad A e a B");
+        if (Di(a).Count != 1 || !giusto(Di(a)[0], AbilityId.SwordParry, PX, PZ, 90f)) Male("ad A doveva arrivare una Parata sola, sua, livello 1, da dov'e' e verso 90 gradi");
+        if (Di(b).Count != 1 || !giusto(Di(b)[0], AbilityId.SwordParry, PX, PZ, 90f)) Male("a B doveva arrivare la stessa Parata");
+        if (Di(c).Count != 0) Male("a C, lontano 240 m, non doveva arrivare niente");
+
+        // 2. Usi rifiutati: niente a nessuno.
+        Svuota();
+        var r2 = Usa(AbilityId.SwordWideCut, 90f);
+        var r3 = Usa(AbilityId.SwordParry, 90f);
+        Console.WriteLine($"  Taglio largo fuori dagli slot: {Esito(r2)}; Parata di nuovo: {Esito(r3)}");
+        if (r2 == null || r2.Success || r3 == null || r3.Success) Male("i due usi dovevano essere rifiutati");
+        Pausa(1.0);
+        Console.WriteLine($"  dopo i rifiuti: A [{Leggi(a)}], B [{Leggi(b)}]");
+        if (Di(a).Count + Di(b).Count + Di(c).Count != 0) Male("un uso rifiutato ha mandato il messaggio");
+
+        // 3. Da invisibile: A fa l'Affondo lontano da B (4 m verso ovest, non
+        //    colpisce nessuno e resta invisibile). C, alleato, ora accanto.
+        Tp(c, PX, PZ + 3f);
+        a.Admin("effetto invisibile 10");
+        bool nascosto = Aspetta(() => !b.Vede(a.Id) && c.Vede(a.Id), 4);
+        Console.WriteLine($"  A invisibile: B lo vede={b.Vede(a.Id)}, C lo vede={c.Vede(a.Id)}");
+        if (!nascosto) Male("A invisibile doveva sparire per B e restare per C");
+        Svuota();
+        var r4 = Usa(AbilityId.SwordLunge, 270f);
+        Console.WriteLine($"  Affondo da invisibile: {Esito(r4)}");
+        if (r4 == null || !r4.Success) Male("l'Affondo e' stato rifiutato");
+        Aspetta(() => Di(a).Count >= 1 && Di(c).Count >= 1, 3);
+        Pausa(0.8);
+        Console.WriteLine($"  A vede [{Leggi(a)}]; B nemico vede [{Leggi(b)}]; C alleato vede [{Leggi(c)}]; A ora a {a.X.ToString("F1", Inv)};{a.Z.ToString("F1", Inv)}");
+        if (Di(a).Count != 1 || !giusto(Di(a)[0], AbilityId.SwordLunge, PX - 4f, PZ, 270f)) Male("ad A doveva arrivare il suo Affondo, con la posizione d'arrivo (4 m a ovest)");
+        if (Di(c).Count != 1 || !giusto(Di(c)[0], AbilityId.SwordLunge, PX - 4f, PZ, 270f)) Male("a C, alleato, doveva arrivare lo stesso Affondo");
+        if (Di(b).Count != 0) Male("a B, nemico, l'abilita di un invisibile non doveva arrivare");
+
+        // Si lascia tutto pulito per chi viene dopo.
+        foreach (var s in new[] { a, b, c }) s.Admin("effetto azzera");
+        a.Admin("abilita azzera");
+        a.Admin("clearinv");
+        a.Dotazione(ItemType.None, ItemType.None, SideItemType.None);
+        Pausa(0.3);
+
+        if (ok) Console.WriteLine("  OK: l'abilita arriva a chi la vede partire, non ai lontani, non se rifiutata, e un invisibile non si tradisce");
         return ok;
     }
 
