@@ -113,6 +113,7 @@ if (modoRegole)
     // e dopo il riavvio per ultima, cosi' non si mette in mezzo.
     if (metaPersistenza == "prepara")
         return Regole.RadicatiPrepara(tokens[1], host, port)
+             & Regole.AffioramentoPrepara(tokens[1], host, port)
              & Regole.ModerazionePrepara(tokens[0], host, port)
              & Regole.OrdaPrepara(tokens[3], host, port)
              & Regole.ATerraPrepara(tokens[1], tokens[0], host, port)
@@ -123,6 +124,7 @@ if (modoRegole)
              & Regole.ATerraVerifica(tokens[1], host, port)
              & Regole.OrdaVerifica(tokens[3], host, port)
              & Regole.RadicatiVerifica(tokens[1], host, port)
+             & Regole.AffioramentoVerifica(tokens[1], host, port)
              & Regole.ResocontoVerifica(tokens[4], host, port)
              & Regole.ModerazioneVerifica(tokens[0], TokenBersaglio, host, port) ? 0 : 1;
 
@@ -235,13 +237,16 @@ if (modoRegole)
         ("fiamma persistente",      () => Regole.FiammaPersistente(tokens[1], tokens[0], host, port)),
         ("passive dell'adepto",     () => Regole.PassiveAdepto(tokens[1], tokens[0], host, port)),
         ("evoluzioni del mago",     () => Regole.EvoluzioniDelMago(tokens[1], tokens[0], host, port)),
+        ("affioramento",            () => Regole.LAffioramento(tokens[1], tokens[0], host, port)),
         ("silenzio",                () => Regole.Silenzio(tokens[0], TokenBersaglio(), host, port)),
         ("bando",                   () => Regole.Bando(tokens[0], TokenBersaglio, host, port)),
     };
 
     // Le altre prove girano senza le guardie dei cristalli (A9d): stanno
     // sull'isola centrale, dove molte prove colpiscono e contano bersagli.
+    // E senza l'Affioramento (A9f), che l'orologio spinto avanti farebbe spuntare.
     int falliti = Regole.TogliRadicati(tokens[1], host, port) ? 0 : 1;
+    if (!Regole.SpegniAffioramento(tokens[1], host, port)) falliti++;
     foreach (var (nome, esegui) in prove)
     {
         Console.WriteLine();

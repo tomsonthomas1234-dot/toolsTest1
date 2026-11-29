@@ -45,6 +45,12 @@ sealed class Sonda : IDisposable
     public MatchStateMsg UltimaPartita;
     public RitualResultMsg UltimoRituale;
     public SanctuaryStateMsg UltimoSantuario;
+    public OutcropStateMsg UltimoAffioramento;   // A9f
+
+    /// Lo stato dell'Affioramento secondo il server (comando admin
+    /// "affioramento", piu' eventuali argomenti).
+    public Dictionary<string, string> StatoAffioramento(string argomenti = "") =>
+        StatoAdmin("affioramento", argomenti);
 
     /// Le ultime statistiche mandate dal server, e l'armatura indossata
     /// (A14e1), con quanti ne sono arrivati.
@@ -483,6 +489,11 @@ sealed class Sonda : IDisposable
                     case NetMsgType.SanctuaryState:
                         UltimoSantuario = MessagePack.MessagePackSerializer
                                               .Deserialize<SanctuaryStateMsg>(env.Payload);
+                        break;
+
+                    case NetMsgType.OutcropState:
+                        UltimoAffioramento = MessagePack.MessagePackSerializer
+                                                 .Deserialize<OutcropStateMsg>(env.Payload);
                         break;
 
                     case NetMsgType.Chat:
@@ -14803,6 +14814,232 @@ static class Regole
         }
 
         if (ok) Console.WriteLine("  OK: le vene Rare ed Epiche hanno il loro presidio, che si difende, torna dopo dieci minuti e cala con la terra");
+        return ok;
+    }
+
+    // ---- l'Affioramento (A9f) --------------------------------------------------
+    //
+    // Le altre prove girano con l'evento spento ("affioramento via", all'inizio
+    // di Program): "orologio avanti" lo farebbe spuntare in mezzo a loro.
+
+    public static bool SpegniAffioramento(string token, string host, int port)
+    {
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta() || !s.StatoAffioramento("via").TryGetValue("spento", out var v) || v != "si")
+        { Console.WriteLine("  FALLITA: l'Affioramento non si e' spento prima delle altre prove"); return false; }
+        return true;
+    }
+
+    public static bool AffioramentoPrepara(string token, string host, int port)
+    {
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+        s.StatoAffioramento("torna");
+        s.StatoAffioramento("compari 60 -40");
+        var st = s.StatoAffioramento("uccidi 1");
+        s.Attendi(() => false, 7);   // un salvataggio passa (ogni 5 secondi)
+        Console.WriteLine($"  affioramento prima del riavvio: {Sonda.Descrivi(st)}");
+        return Sonda.Numero(st, "fase") == 2 && Sonda.Numero(st, "guardie") == 3;
+    }
+
+    public static bool AffioramentoVerifica(string token, string host, int port)
+    {
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+        s.Attendi(() => s.UltimoAffioramento != null, 5);
+        var msg = s.UltimoAffioramento;
+        var st = s.StatoAffioramento();
+        Console.WriteLine($"  affioramento dopo il riavvio: {Sonda.Descrivi(st)}");
+        s.StatoAffioramento("togli");
+        if (Sonda.Numero(st, "fase") != 2 || Sonda.Numero(st, "guardie") != 3 ||
+            !st.TryGetValue("x", out var x) || x != "60.00" || !st.TryGetValue("z", out var z) || z != "-40.00" ||
+            msg == null || msg.Phase != OutcropPhase.Active || !msg.Guarded)
+        { Console.WriteLine("  FALLITA: l'Affioramento doveva essere ancora li', con le tre guardie rimaste in piedi"); return false; }
+        return true;
+    }
+
+    public static bool LAffioramento(string tokenA, string tokenB, string host, int port)
+    {
+        Console.WriteLine("--- affioramento: annunciato a tutti venti minuti prima, difeso dai Radicati, preso dalla fazione che tiene la zona due minuti");
+
+        using var a = new Sonda(tokenA, host, port);
+        if (!a.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+        Sonda b = null;
+
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+        void Pausa(double secondi) { a.Attendi(() => false, secondi); b?.Attendi(() => false, 0.3); }
+        void Vai(Sonda s, float x, float z)
+        {
+            s.Admin($"tp {x.ToString(Inv)} {z.ToString(Inv)}");
+            s.Attendi(() => Dist(s.X, s.Z, x, z) < 1f, 8);
+        }
+        Dictionary<string, string> Fai(string cosa = "") => a.StatoAffioramento(cosa);
+        int N(Dictionary<string, string> st, string chiave) => Sonda.Numero(st, chiave);
+        bool Arriva(Sonda s, Func<OutcropStateMsg, bool> come, double secondi = 6) =>
+            s.Attendi(() => s.UltimoAffioramento is { } m && come(m), secondi);
+        string Msg(Sonda s) => s.UltimoAffioramento is { } m
+            ? $"fase {m.Phase}, guardia {(m.Guarded ? "si" : "no")}, fazione {m.CapturingFaction}, " +
+              $"cattura {m.CaptureSeconds}/{m.CaptureNeeded}, contesa {(m.Contested ? "si" : "no")}"
+            : "(nessun messaggio)";
+        const float X = 25f, Z = 30f;
+
+        try
+        {
+            a.Admin("aterra rialza");
+            a.Admin("setvitality 1");
+            a.Admin("setfaction 1");
+            a.Admin("sethp 1000");
+            a.Admin("clearinv");
+            Vai(a, 380f, -300f);
+
+            // Il primo fra tre ore; venti minuti prima si sa dove.
+            var st = Fai("torna");
+            if (N(st, "fase") != 0 || N(st, "fra") < 10790 || N(st, "fra") > 10800)
+                Male($"atteso niente in vista e il prossimo fra tre ore: {Sonda.Descrivi(st)}");
+            Fai("avanti 9500");
+            Pausa(2.5);
+            st = Fai();
+            if (N(st, "fase") != 0 || a.UltimoAffioramento?.Phase != OutcropPhase.None)
+                Male($"a piu' di venti minuti non si doveva annunciare niente: {Sonda.Descrivi(st)}");
+            Fai("avanti 200");
+            if (!Arriva(a, m => m.Phase == OutcropPhase.Announced)) Male("a meno di venti minuti l'annuncio non e' arrivato");
+            var ann = a.UltimoAffioramento;
+            st = Fai();
+            Console.WriteLine($"  annuncio a chi e' su un'altra isola: ({ann?.X:F1}, {ann?.Z:F1}) fra {ann?.SecondsToAppear} s");
+            if (ann == null || ann.SecondsToAppear < 1190 || ann.SecondsToAppear > 1200 || N(st, "fra") < 1190 ||
+                MathF.Abs(ann.X) > 80f || MathF.Abs(ann.Z) > 80f || ann.Radius != 8f || ann.CaptureNeeded != 120 ||
+                new[] { (0f, -55f), (-55f, 0f), (55f, 0f) }.Any(al => Dist(ann.X, ann.Z, al.Item1, al.Item2) < 15f))
+                Male("l'annuncio doveva dire un posto dell'isola centrale, lontano dagli altarini, venti minuti prima");
+
+            // Chi entra dopo lo riceve all'ingresso.
+            b = new Sonda(tokenB, host, port);
+            if (!b.AttendiPronta()) { Male("la seconda sonda non e' entrata"); return false; }
+            b.Admin("aterra rialza");
+            b.Admin("setfaction 2");
+            b.Admin("sethp 1000");
+            Vai(b, -380f, -300f);
+            if (!Arriva(b, m => m.Phase == OutcropPhase.Announced)) Male("chi entra dopo l'annuncio non l'ha ricevuto");
+
+            // Lo si sposta in un posto noto e si avvicina il momento.
+            Fai($"annuncia {X.ToString(Inv)} {Z.ToString(Inv)}");
+            if (!Arriva(a, m => m.X == X && m.Z == Z)) Male("il posto nuovo non e' arrivato");
+            Fai("avanti 1150");
+            Pausa(2);
+            st = Fai();
+            if (N(st, "fase") != 1 || N(st, "fra") > 50) Male($"atteso ancora l'annuncio, a meno di 50 s: {Sonda.Descrivi(st)}");
+            Vai(a, X, Z);
+            Fai("avanti 60");
+            if (!Arriva(a, m => m.Phase == OutcropPhase.Active && m.Guarded)) Male("il grande cristallo non e' spuntato con la guardia");
+            if (!a.Attendi(() => a.HaEvento(WorldEventKind.OutcropAppeared), 4) ||
+                !b.Attendi(() => b.HaEvento(WorldEventKind.OutcropAppeared), 4))
+                Male("l'evento del mondo doveva arrivare a tutte e due");
+
+            // La guardia: un capo e tre sentinelle, e non dipende dalle vene.
+            a.Admin("radicati torna");
+            a.Admin("radicati via");
+            st = Fai();
+            a.Attendi(() => a.IdVisti(EntityType.RootSentinel).Count >= 3 && a.IdVisti(EntityType.RootChief).Count >= 1, 6);
+            var capo = a.PiuVicina(EntityType.RootChief, X, Z);
+            int sentinelle = a.IdVisti(EntityType.RootSentinel).Count;
+            Console.WriteLine($"  spuntato: {N(st, "guardie")} guardie, capo con vita {capo?.Extra1}, sentinelle viste {sentinelle}");
+            if (N(st, "guardie") != 4 || capo == null || (int)capo.Extra1 != 400 || sentinelle != 3)
+                Male("attesi un capo da 400 di vita e tre sentinelle, anche dopo aver tolto le guardie delle vene");
+
+            Pausa(3);
+            Console.WriteLine($"  con la guardia in piedi: {Msg(a)}");
+            if (a.UltimoAffioramento is not { CaptureSeconds: 0, CapturingFaction: 0 })
+                Male("con la guardia in piedi non si doveva catturare");
+
+            a.ChiediAdmin("segnoprova no", "segno di prova: ");
+            float vita = a.Stato(a.Id).Vita;
+            bool colpita = a.Attendi(() => a.Stato(a.Id).Vita < vita, 6);
+            a.ChiediAdmin("segnoprova si", "segno di prova: ");
+            a.Admin("aterra rialza");
+            a.Admin("sethp 1000");
+            if (!colpita) Male("la guardia doveva colpire chi sta accanto al cristallo");
+            Pausa(1);
+            Vai(a, X, Z);
+
+            // Abbattuta la guardia il conto parte; un nemico lo azzera.
+            Fai("uccidi");
+            if (!Arriva(a, m => !m.Guarded && m.CapturingFaction == 1 && m.CaptureSeconds >= 3, 9))
+                Male("senza guardia il conto doveva partire per la fazione 1");
+            Console.WriteLine($"  senza guardia: {Msg(a)}");
+            Vai(b, X + 3f, Z);
+            if (!Arriva(a, m => m.Contested && m.CaptureSeconds == 0 && m.CapturingFaction == 0) ||
+                !Arriva(b, m => m.Contested))
+                Male("con un nemico dentro il conto doveva azzerarsi, per tutti e due");
+            Console.WriteLine($"  con un nemico dentro: {Msg(a)}");
+
+            // Un compagno non lo ferma.
+            b.Admin("setfaction 1");
+            if (!Arriva(a, m => !m.Contested && m.CapturingFaction == 1 && m.CaptureSeconds >= 2, 8))
+                Male("con un compagno al posto del nemico il conto doveva ripartire");
+            Vai(b, -380f, -300f);
+            b.Admin("setfaction 2");
+
+            // Uscendo dalla zona il conto si perde.
+            Vai(a, X, Z + 15f);
+            if (!Arriva(a, m => m.CaptureSeconds == 0 && m.CapturingFaction == 0))
+                Male("a zona vuota il conto doveva tornare a zero");
+            Vai(a, X, Z);
+            if (!Arriva(a, m => m.CapturingFaction == 1 && m.CaptureSeconds is >= 2 and < 15, 8))
+                Male("rientrando il conto doveva ripartire da capo");
+
+            // Si porta il conto quasi alla fine: gli ultimi secondi passano veri.
+            a.ContaCristalli();
+            a.Admin("contacristalli azzera");
+            Pausa(0.5);
+            int epici = a.Cristalli(CrystalType.Epic);
+            Fai("cattura 114");
+            Pausa(2);
+            if (N(Fai(), "fase") != 2) Male("a pochi secondi dalla fine non doveva essere gia' preso");
+            if (!Arriva(a, m => m.Phase == OutcropPhase.None, 10) || !Arriva(b, m => m.Phase == OutcropPhase.None))
+                Male("dopo 120 secondi il cristallo doveva essere preso, e saperlo tutti");
+            Pausa(1.5);
+            st = Fai();
+            int mucchi = a.ContaCristalli();
+            Console.WriteLine($"  preso: mucchi a terra {mucchi}, Epici in tasca {a.Cristalli(CrystalType.Epic) - epici}, " +
+                              $"prossimo fra {N(st, "fra")}");
+            if (mucchi != 1 || a.Cristalli(CrystalType.Epic) != epici)
+                Male("atteso un mucchio a terra, non in tasca a chi era sopra");
+            if (N(st, "fase") != 0 || N(st, "guardie") != 0 || N(st, "cadute") != 0 || N(st, "fra") < 10780)
+                Male($"atteso niente piu' in campo e il prossimo fra tre ore: {Sonda.Descrivi(st)}");
+
+            EntityState sacca = null;
+            a.Attendi(() =>
+            {
+                lock (a.Mondo)
+                    sacca = a.Mondo.Values.FirstOrDefault(e => e.Type == EntityType.DroppedItem &&
+                        e.Extra1 == (int)ItemType.Crystal && e.Extra3 == (int)CrystalType.Epic &&
+                        Dist(e.X, e.Z, X, Z) < 20f);
+                return sacca != null;
+            }, 6);
+            if (sacca == null) Male("la sacca con l'Epico non si vede");
+            else
+            {
+                if (Dist(sacca.X, sacca.Z, X, Z) < 1.9f) Male("la sacca e' caduta addosso a chi stava sul cristallo");
+                Vai(a, sacca.X, sacca.Z);
+                if (!a.Attendi(() => a.Cristalli(CrystalType.Epic) == epici + 1, 5))
+                    Male("raccogliendo la sacca doveva arrivare un Epico");
+            }
+        }
+        finally
+        {
+            a.StatoAffioramento("via");
+            a.ChiediAdmin("segnoprova si", "segno di prova: ");
+            a.Admin("radicati via");
+            a.Admin("aterra rialza");
+            a.Admin("sethp 1000");
+            a.Admin("clearinv");
+            a.Admin("tp 30 30");
+            if (b != null) { b.Admin("setfaction 2"); b.Admin("tp 32 30"); }
+            Pausa(1.5);
+            b?.Dispose();
+        }
+
+        if (ok) Console.WriteLine("  OK: l'Affioramento si annuncia, si difende, si cattura da soli e lascia l'Epico a terra");
         return ok;
     }
 
