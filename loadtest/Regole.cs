@@ -14196,10 +14196,11 @@ static class Regole
 
     // ---- il tetto dei Precursori (A9c) -----------------------------------------
     //
-    // Il tetto e' il catalogo degli unici piu' 4. Il conto vede ogni Precursore
+    // Il tetto e' il catalogo degli unici (oggetti e abilita') piu' 4. Il conto vede ogni Precursore
     // che esiste, una volta sola: negli zaini (anche di chi non e' collegato),
     // nei bauli, a terra, sugli Araldi, sui mini boss dell'orda, e gli unici
-    // forgiati. Si guarda quanto si muove rispetto a com'era il mondo.
+    // forgiati; e le abilita' uniche prese (A9c2), finche' chi le porta non le
+    // perde. Si guarda quanto si muove rispetto a com'era il mondo.
 
     public static bool TettoDeiPrecursori(string tokenA, string tokenB, string host, int port)
     {
@@ -14214,6 +14215,7 @@ static class Regole
 
         const byte P = (byte)CrystalType.Precursor;
         const float BX = 380f, BZ = -300f;
+        const string Unica = "1140";   // Predatore supremo
         ulong baule = 0;
 
         void Pausa(double secondi) => a.Attendi(() => { b?.Attendi(() => true, 0.01); return false; }, secondi);
@@ -14228,6 +14230,7 @@ static class Regole
         try
         {
             a.Admin("clearinv"); b.Admin("clearinv");
+            a.ChiediAdmin($"unica libera {Unica}", "unica: ");
             a.Admin($"tp {BX.ToString(Inv)} {BZ.ToString(Inv)}");
             b.Admin($"tp {BX.ToString(Inv)} {(BZ + 15f).ToString(Inv)}");
             Pulisci();
@@ -14238,9 +14241,9 @@ static class Regole
             var inizio = a.StatoPrecursori();
             Console.WriteLine($"  all'inizio: {Sonda.Descrivi(inizio)}");
             int tetto = Sonda.Numero(inizio, "tetto"), catalogo = Sonda.Numero(inizio, "catalogo");
-            if (catalogo != 14 || tetto != 18) Male($"attesi catalogo 14 e tetto 18, non {catalogo} e {tetto}");
+            if (catalogo != 20 || tetto != 24) Male($"attesi catalogo 20 e tetto 24, non {catalogo} e {tetto}");
 
-            string[] voci = { "zaini", "scollegati", "bauli", "a terra", "echi", "orda", "doni" };
+            string[] voci = { "zaini", "scollegati", "bauli", "a terra", "echi", "orda", "doni", "abilita uniche" };
 
             // Aspetta che le voci siano quelle di partenza piu' gli scarti dati,
             // e il totale la loro somma (le voci non dette non si devono muovere).
@@ -14304,6 +14307,25 @@ static class Regole
             if (dato == null || dato == "nessuno") Male($"nessun Dono libero da forgiare ({dato})");
             Atteso("un Dono forgiato conta come un Precursore", ("zaini", 4), ("bauli", 1), ("doni", 1));
 
+            // Un'abilita' unica presa conta 1, anche se chi la porta esce. Dopo
+            // 14 giorni di server acceso senza entrare la perde e non conta piu'.
+            b.ChiediAdmin($"unica dai {Unica}", "unica: ");
+            Atteso("B prende un'abilita' unica: conta 1",
+                   ("zaini", 4), ("bauli", 1), ("doni", 1), ("abilita uniche", 1));
+            b.Dispose(); b = null;
+            Atteso("B esce con l'abilita': conta ancora",
+                   ("zaini", 2), ("scollegati", 2), ("bauli", 1), ("doni", 1), ("abilita uniche", 1));
+            a.ChiediAdmin($"unica invecchia {Unica} 13", "unica: ");
+            Pausa(1.5);
+            Atteso("B fuori da 13 giorni: conta ancora",
+                   ("zaini", 2), ("scollegati", 2), ("bauli", 1), ("doni", 1), ("abilita uniche", 1));
+            a.ChiediAdmin($"unica invecchia {Unica} 2", "unica: ");
+            Atteso("B fuori da 15 giorni: persa, non conta piu'",
+                   ("zaini", 2), ("scollegati", 2), ("bauli", 1), ("doni", 1));
+            b = new Sonda(tokenB, host, port);
+            if (!b.AttendiPronta()) { Male("B non e' rientrata dopo l'inattivita'"); return false; }
+            Atteso("B rientra senza l'abilita'", ("zaini", 4), ("bauli", 1), ("doni", 1));
+
             // Fino al tetto: non c'e' piu' posto. Uno in meno, e torna.
             int manca = tetto - Sonda.Numero(a.StatoPrecursori(), "totale");
             if (manca < 2) Male($"il mondo di prova e' gia' quasi al tetto (mancano {manca}): la soglia non si puo' provare");
@@ -14311,6 +14333,13 @@ static class Regole
             {
                 a.Admin($"give Crystal {manca - 1} Precursor");
                 Atteso("uno sotto il tetto", ("zaini", 4 + manca - 1), ("bauli", 1), ("doni", 1));
+                // L'ultimo posto lo puo' prendere anche un'abilita' unica.
+                b.ChiediAdmin($"unica dai {Unica}", "unica: ");
+                Atteso("l'abilita' unica prende l'ultimo posto",
+                       ("zaini", 4 + manca - 1), ("bauli", 1), ("doni", 1), ("abilita uniche", 1));
+                a.ChiediAdmin($"unica libera {Unica}", "unica: ");
+                Atteso("l'abilita' torna libera: c'e' di nuovo posto",
+                       ("zaini", 4 + manca - 1), ("bauli", 1), ("doni", 1));
                 a.Admin("give Crystal 1 Precursor");
                 Atteso("al tetto", ("zaini", 4 + manca), ("bauli", 1), ("doni", 1));
                 a.SpostaNelBaule(baule, ItemType.Crystal, 1, 0, deposita: false, sottotipo: P);
@@ -14322,6 +14351,7 @@ static class Regole
         finally
         {
             Pulisci();
+            a.ChiediAdmin($"unica libera {Unica}", "unica: ");
             if (baule != 0) a.Admin($"remove {baule}");
             a.Admin("clearinv");
             a.Admin("tp 30 30");
@@ -14330,7 +14360,7 @@ static class Regole
             b?.Dispose();
         }
 
-        if (ok) Console.WriteLine("  OK: tetto 18, ogni Precursore contato una volta sola, e al tetto non c'e' posto");
+        if (ok) Console.WriteLine("  OK: tetto 24, abilita' uniche comprese, ogni Precursore contato una volta sola, e al tetto non c'e' posto");
         return ok;
     }
 
