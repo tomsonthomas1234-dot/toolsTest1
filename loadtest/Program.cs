@@ -105,6 +105,17 @@ if (modoRegole)
     string TokenBersaglio() =>
         Auth("login", Regole.Bersaglio).Result ?? Auth("register", Regole.Bersaglio).Result;
 
+    // Le due sonde degli identificativi (P10): account loro, cosi' gli zaini
+    // delle altre prove di persistenza non c'entrano. Si preparano dopo lo
+    // zaino perche' i loro numeri devono essere i piu' alti, e non toccano il
+    // mondo. Nel giro intero hanno gia' giocato nel santuario, quindi il
+    // resoconto le conta gia'.
+    string TokenSonda(int i)
+    {
+        var n = $"{prefisso}{i:D4}";
+        return Auth("login", n).Result ?? Auth("register", n).Result;
+    }
+
     // L'orda d'ufficio prima dello zaino, e dopo il riavvio lo zaino prima
     // dell'orda: la sonda che controlla lo zaino deve essere l'ultima a uscire
     // prima di spegnere e la prima a entrare dopo.
@@ -118,9 +129,11 @@ if (modoRegole)
              & Regole.OrdaPrepara(tokens[3], host, port)
              & Regole.ATerraPrepara(tokens[1], tokens[0], host, port)
              & Regole.ResocontoPrepara(tokens[4], host, port)
-             & Regole.PersistenzaPrepara(tokens[3], host, port) ? 0 : 1;
+             & Regole.PersistenzaPrepara(tokens[3], host, port)
+             & Regole.IdOggettiPrepara(TokenSonda(5), TokenSonda(6), host, port) ? 0 : 1;
     if (metaPersistenza == "verifica")
         return Regole.PersistenzaVerifica(tokens[3], host, port, "dopo il riavvio")
+             & Regole.IdOggettiVerifica(TokenSonda(5), TokenSonda(6), host, port)
              & Regole.ATerraVerifica(tokens[1], host, port)
              & Regole.OrdaVerifica(tokens[3], host, port)
              & Regole.RadicatiVerifica(tokens[1], host, port)

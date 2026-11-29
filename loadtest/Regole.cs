@@ -7996,6 +7996,94 @@ static class Regole
         return ok;
     }
 
+    // ---- gli identificativi degli oggetti non si riusano (P10) ------------------
+    //
+    // Dopo un riavvio il contatore guardava solo bauli e roba a terra: un
+    // oggetto creato prima che il padrone di uno zaino rientrasse poteva
+    // prenderne l'identificativo. Prima di spegnere X tiene un'ascia nello zaino
+    // e un elmo indosso; poi Y crea un'ascia e la distrugge, cosi' l'ultimo
+    // numero dato non e' piu' da nessuna parte. Dopo il riavvio Y entra prima di
+    // X e crea un'ascia: deve avere un numero mai visto.
+
+    static readonly string IdLasciati =
+        Path.Combine(Path.GetTempPath(), "precursori-id-oggetti.txt");
+
+    static ulong NuovaAscia(Sonda s)
+    {
+        s.Admin("give Axe 1");
+        s.Attendi(() => { lock (s.Zaino) return s.Istanze.Values.Any(i => i.Tipo == ItemType.Axe); }, 5);
+        lock (s.Zaino) return s.Istanze.Where(i => i.Value.Tipo == ItemType.Axe)
+                                       .Select(i => i.Key).DefaultIfEmpty().Max();
+    }
+
+    public static bool IdOggettiPrepara(string tokenX, string tokenY, string host, int port)
+    {
+        File.Delete(IdLasciati);
+        using var x = new Sonda(tokenX, host, port);
+        using var y = new Sonda(tokenY, host, port);
+        if (!x.AttendiPronta() || !y.AttendiPronta())
+        { Console.WriteLine("  FALLITA: le sonde degli identificativi non sono entrate in gioco"); return false; }
+
+        // Nel giro intero le due sonde rientrano sull'isola centrale, dove
+        // l'orda di prima le butta a terra: via di li', e in piedi.
+        foreach (var (s, px) in new[] { (x, 300f), (y, 310f) })
+        {
+            VaiA(s, px, 300f);
+            s.Admin("aterra rialza");
+        }
+        SvuotaTutto(x);
+        SvuotaTutto(y);
+        ulong ascia = NuovaAscia(x);
+        var dato = x.ChiediAdmin("dai IronHelm raro", "dai: ");
+        ulong elmo = dato != null && ulong.TryParse(dato.Split("id=").Last(), out var n) ? n : 0;
+        x.Attendi(() => { lock (x.Zaino) return x.Istanze.ContainsKey(elmo); }, 5);
+        x.Indossa(elmo);
+        bool indossato = x.Attendi(() => x.Indossati != null && x.Indossati.Worn.Any(w => w.InstanceId == elmo), 5);
+        ulong distrutta = NuovaAscia(y);
+        SvuotaTutto(y);
+
+        if (ascia == 0 || elmo <= ascia || !indossato || distrutta <= elmo)
+        { Console.WriteLine($"  FALLITA in preparazione: ascia {ascia}, elmo {elmo} (indosso {indossato}), distrutta {distrutta}"); return false; }
+
+        File.WriteAllText(IdLasciati, string.Join(" ", ascia, elmo, distrutta));
+        Console.WriteLine($"  identificativi prima del riavvio: ascia {ascia}, elmo indosso {elmo}, ultima distrutta {distrutta}");
+        return true;
+    }
+
+    public static bool IdOggettiVerifica(string tokenX, string tokenY, string host, int port)
+    {
+        if (!File.Exists(IdLasciati))
+        { Console.WriteLine("  FALLITA: non c'e' traccia degli identificativi lasciati"); return false; }
+        var id = File.ReadAllText(IdLasciati).Split(' ').Select(ulong.Parse).ToArray();
+        ulong ascia = id[0], elmo = id[1], distrutta = id[2];
+
+        // Y per primo: X non deve essere ancora rientrato.
+        using var y = new Sonda(tokenY, host, port);
+        if (!y.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda degli identificativi non e' rientrata"); return false; }
+        ulong nuova = NuovaAscia(y);
+
+        using var x = new Sonda(tokenX, host, port);
+        if (!x.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda degli identificativi non e' rientrata"); return false; }
+        x.Attendi(() => { lock (x.Zaino) return x.Istanze.ContainsKey(ascia); }, 6);
+        x.Attendi(() => x.IndossatiRicevuti > 0, 6);
+        bool haAscia, haElmo;
+        lock (x.Zaino) haAscia = x.Istanze.ContainsKey(ascia);
+        haElmo = x.Indossati != null && x.Indossati.Worn.Any(w => w.InstanceId == elmo);
+        Console.WriteLine($"  identificativi dopo il riavvio: ascia nuova {nuova} (gia' dati fino a {distrutta}); " +
+                          $"X ritrova ascia {ascia}={haAscia}, elmo {elmo}={haElmo}");
+
+        bool ok = true;
+        if (!haAscia || !haElmo)
+        { Console.WriteLine("  FALLITA: X non ritrova i suoi esemplari"); ok = false; }
+        if (nuova <= distrutta)
+        { Console.WriteLine($"  FALLITA: l'ascia nuova ha preso l'id {nuova}, gia' usato prima del riavvio"); ok = false; }
+
+        SvuotaTutto(x);
+        SvuotaTutto(y);
+        if (ok) Console.WriteLine("  OK: dopo il riavvio gli identificativi non si ripetono");
+        return ok;
+    }
+
     public static bool PersistenzaPrepara(string token, string host, int port)
     {
         using var s = new Sonda(token, host, port);
