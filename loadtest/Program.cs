@@ -116,12 +116,14 @@ if (modoRegole)
              & Regole.ModerazionePrepara(tokens[0], host, port)
              & Regole.OrdaPrepara(tokens[3], host, port)
              & Regole.ATerraPrepara(tokens[1], tokens[0], host, port)
+             & Regole.ResocontoPrepara(tokens[4], host, port)
              & Regole.PersistenzaPrepara(tokens[3], host, port) ? 0 : 1;
     if (metaPersistenza == "verifica")
         return Regole.PersistenzaVerifica(tokens[3], host, port, "dopo il riavvio")
              & Regole.ATerraVerifica(tokens[1], host, port)
              & Regole.OrdaVerifica(tokens[3], host, port)
              & Regole.RadicatiVerifica(tokens[1], host, port)
+             & Regole.ResocontoVerifica(tokens[4], host, port)
              & Regole.ModerazioneVerifica(tokens[0], TokenBersaglio, host, port) ? 0 : 1;
 
     // Il terzo account non e' fra gli amministratori: serve proprio a
@@ -186,6 +188,8 @@ if (modoRegole)
         ("tiro nuovo",              () => Regole.TiroNuovo(tokens[4], host, port)),
         ("doni di torak",           () => Regole.DoniDiTorak(tokens[4], tokens[1], host, port)),
         ("conti nuovi",             () => Regole.ContiNuovi(tokens[4], tokens[0], host, port)),
+        // Dopo il santuario: controlla anche che i suoi riti siano nel resoconto.
+        ("resoconto del mondo",     () => Regole.ResocontoDelMondo(tokens[4], host, port)),
         ("persistenza al rientro",  () => Regole.PersistenzaAlRientro(tokens[3], host, port)),
         // In fondo: l'era rigogliosa conta il tempo dall'avvio, e queste due
         // non devono spostarla.

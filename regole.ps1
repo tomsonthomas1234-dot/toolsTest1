@@ -181,6 +181,27 @@ if ($preparato -ne 0) {
     else { Write-Output "  OK: lo zaino, la posizione, le abilita, l'orda, la roba a terra, il bando e il silenzio hanno superato il riavvio" }
 }
 
+# ---- il resoconto del mondo (A1b) ------------------------------------------
+#
+# "--report" legge l'ultimo salvataggio senza avviare il gioco: qui sul mondo di
+# prova, che a questo punto ha ingressi, rituali e carestie.
+Write-Output ""
+Write-Output "--- resoconto del mondo con --report"
+$env:Persistence__MinioBucket = "precursori-prove"
+Push-Location "$root\bootstrap\02_gameserver\src\Precursori.GameServer"
+$resoconto = dotnet run --no-build -- --report 2>&1 | Out-String
+$letto = $LASTEXITCODE
+Pop-Location
+Remove-Item Env:\Persistence__MinioBucket
+Write-Output $resoconto
+if ($letto -ne 0 -or $resoconto -notmatch "precursori-prove" -or $resoconto -notmatch "agli altarini [1-9]" -or
+    $resoconto -notmatch "4\. Quando e arrivata la carestia" -or $resoconto -notmatch "settimana 1: \d+ giocatori") {
+    Write-Output "  FALLITA: il resoconto non dice quello che deve"
+    $esito = 1
+} else {
+    Write-Output "  OK: il resoconto si legge"
+}
+
 Ferma-Tutto
 
 # ---- prova a parte: rifiuto di aprire con valori da sviluppo ----------------

@@ -1290,6 +1290,194 @@ static class Regole
         }
     }
 
+    // ---- resoconto del mondo --------------------------------------------------
+    //
+    // A1b: il server raccoglie chi si collega, i rituali (e di chi era la terra),
+    // i riti del santuario e le carestie, e li salva col mondo. Si legge con
+    // "--report" o, in una riga, col comando admin "resoconto".
+
+    static Dictionary<string, string> LeggiResoconto(Sonda s)
+    {
+        var riga = s.ChiediAdmin("resoconto", "resoconto: ");
+        return riga == null
+            ? new Dictionary<string, string>()
+            : riga.Split(' ').Select(p => p.Split('=')).Where(p => p.Length == 2)
+                  .ToDictionary(p => p[0], p => p[1]);
+    }
+
+    public static bool ResocontoDelMondo(string token, string host, int port)
+    {
+        Console.WriteLine("--- resoconto del mondo: ingressi, rituali e di chi era la terra, santuario, carestie");
+
+        bool ok = true;
+        void Male(string perche) { Console.WriteLine($"  FALLITA: {perche}"); ok = false; }
+        int N(Dictionary<string, string> r, string k) => Sonda.Numero(r, k);
+
+        Dictionary<string, string> prima;
+        using (var s = new Sonda(token, host, port))
+        {
+            if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+            void Pausa(double secondi) => s.Attendi(() => false, secondi);
+
+            var r0 = LeggiResoconto(s);
+            if (r0.Count == 0) { Console.WriteLine("  FALLITA: il comando resoconto non risponde"); return false; }
+            Console.WriteLine("  all'inizio: " + string.Join(" ", r0.Select(kv => $"{kv.Key}={kv.Value}")));
+            if (N(r0, "giocatori") < 1 || N(r0, "ingressi") < N(r0, "giocatori"))
+                Male("ingressi e giocatori di oggi non tornano");
+            if (N(r0, "rituali") < 1) Male("i rituali delle prove di prima non sono stati contati");
+            foreach (var esito in new[] { "riparazioni", "orde", "incompleti", "senzaofferte" })
+                if (N(r0, esito) < 1) Male($"la prova del santuario non ha lasciato traccia: {esito}={N(r0, esito)}");
+
+            // Altarino 20003, sulle paludi: in quel settore le altre prove non
+            // piantano stendardi.
+            const ulong Sito = 20_003;
+            const float AX = -222f, AZ = 224f, SX = -214f, SZ = 236f;
+            s.Admin("setvitality 1");
+            s.Admin("setfaction 1");
+            s.Admin($"tp {AX.ToString(Inv)} {AZ.ToString(Inv)}");
+            if (!s.Attendi(() => Dist(s.X, s.Z, AX, AZ) < 3f, 10)) { Male("teletrasporto all'altarino non riuscito"); return false; }
+            if (!s.Attendi(() => s.UltimaPartita != null && !s.UltimaPartita.InFamine, 6))
+            { Male("il mondo di prova e' in carestia"); return false; }
+
+            bool Rito(string cosa)
+            {
+                int c = s.Cristalli(CrystalType.Common);
+                s.Admin("give Crystal 1 Common");
+                s.Attendi(() => s.Cristalli(CrystalType.Common) > c, 5);
+                s.Rituale(Sito, CrystalType.Common);
+                if (!s.Attendi(() => s.UltimoRituale != null, 6) || !s.UltimoRituale.Accepted)
+                { Male($"{cosa}: rituale senza risposta o rifiutato"); return false; }
+                Pausa(0.3);
+                return true;
+            }
+            // Un rituale: quali contatori devono salire di uno, e nessun altro.
+            void UnRito(string cosa, string terra, params string[] salgono)
+            {
+                var a = LeggiResoconto(s);
+                if (!Rito(cosa)) return;
+                var b = LeggiResoconto(s);
+                foreach (var k in new[] { "rituali", "casa", "nessuno", "altrui", "doni", "conti", "incarestia" })
+                {
+                    int atteso = N(a, k) + (salgono.Contains(k) ? 1 : 0);
+                    if (N(b, k) != atteso) Male($"{cosa}: {k}={N(b, k)}, atteso {atteso}");
+                }
+                if (b.GetValueOrDefault("ultimoterra") != terra)
+                    Male($"{cosa}: terra '{b.GetValueOrDefault("ultimoterra")}', attesa '{terra}'");
+                Console.WriteLine($"  {cosa}: rituali={N(b, "rituali")} terra={b.GetValueOrDefault("ultimoterra")} " +
+                                  $"conti={N(b, "conti")} incarestia={N(b, "incarestia")}");
+            }
+
+            ulong stendardo = 0;
+            try
+            {
+                s.ChiediAdmin("tirorituale niente caso", "tirorituale: ");
+                UnRito("su terra di nessuno", "NeutralLand", "rituali", "nessuno");
+
+                s.Admin($"build Banner {SX.ToString(Inv)} {SZ.ToString(Inv)}");
+                if (!s.Attendi(() =>
+                {
+                    lock (s.Mondo)
+                        stendardo = s.Mondo.Where(kv => kv.Value.Type == EntityType.Banner &&
+                                                        Dist(kv.Value.X, kv.Value.Z, SX, SZ) < 1f)
+                                           .Select(kv => kv.Key).FirstOrDefault();
+                    return stendardo != 0;
+                }, 6)) Male("lo stendardo di prova non si vede");
+
+                UnRito("nel settore della propria fazione", "OwnLand", "rituali", "casa");
+                s.Admin("setfaction 2");
+                Pausa(0.3);
+                UnRito("nel settore di un'altra fazione", "EnemyLand", "rituali", "altrui");
+
+                s.ChiediAdmin("tirorituale conto caso", "tirorituale: ");
+                UnRito("col conto", "EnemyLand", "rituali", "altrui", "conti");
+
+                // La carestia: si apre, ci si celebra dentro, si chiude.
+                var c0 = LeggiResoconto(s);
+                s.Admin("setvitality 0.02");
+                if (!s.Attendi(() => s.UltimaPartita != null && s.UltimaPartita.InFamine, 8)) Male("la carestia non e' cominciata");
+                var c1 = LeggiResoconto(s);
+                if (N(c1, "carestie") != N(c0, "carestie") + 1 || N(c1, "aperte") != 1 || N(c1, "collegati") < 1)
+                    Male($"carestia: carestie {N(c0, "carestie")} -> {N(c1, "carestie")}, aperte={N(c1, "aperte")}, collegati={N(c1, "collegati")}");
+                UnRito("in carestia", "EnemyLand", "rituali", "altrui", "incarestia");
+                s.Admin("echi uccidi");
+                s.Admin("setvitality 1");
+                if (!s.Attendi(() => s.UltimaPartita != null && !s.UltimaPartita.InFamine, 8)) Male("la carestia non e' finita");
+                var c2 = LeggiResoconto(s);
+                if (N(c2, "aperte") != 0 || N(c2, "carestie") != N(c1, "carestie"))
+                    Male($"fine carestia: carestie={N(c2, "carestie")}, aperte={N(c2, "aperte")}");
+                Console.WriteLine($"  carestie={N(c2, "carestie")} aperte={N(c2, "aperte")}");
+            }
+            finally
+            {
+                s.ChiediAdmin("tirorituale caso caso caso", "tirorituale: ");
+                if (stendardo != 0) s.Admin($"remove {stendardo}");
+                s.Admin("echi uccidi");
+                s.Admin("setvitality 1");
+                s.Admin("setfaction 1");
+                s.Admin("malus azzera");
+                s.Admin("clearinv");
+                Pausa(0.8);
+            }
+            prima = LeggiResoconto(s);
+        }
+
+        // Chi rientra lo stesso giorno e' un ingresso in piu', non un giocatore in piu'.
+        using (var s = new Sonda(token, host, port))
+        {
+            if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' rientrata"); return false; }
+            var dopo = LeggiResoconto(s);
+            Console.WriteLine($"  al rientro: giocatori {N(prima, "giocatori")} -> {N(dopo, "giocatori")}, " +
+                              $"ingressi {N(prima, "ingressi")} -> {N(dopo, "ingressi")}");
+            if (dopo.GetValueOrDefault("giorno") == prima.GetValueOrDefault("giorno") &&
+                (N(dopo, "giocatori") != N(prima, "giocatori") || N(dopo, "ingressi") != N(prima, "ingressi") + 1))
+                Male("il rientro doveva contare un ingresso e nessun giocatore nuovo");
+        }
+
+        if (ok) Console.WriteLine("  OK: il resoconto conta ingressi, rituali per terra, santuario e carestie");
+        return ok;
+    }
+
+    static string FileResoconto => System.IO.Path.Combine(System.IO.Path.GetTempPath(), "precursori-prove-resoconto.txt");
+
+    public static bool ResocontoPrepara(string token, string host, int port)
+    {
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+        var r = LeggiResoconto(s);
+        if (r.Count == 0) { Console.WriteLine("  FALLITA: il comando resoconto non risponde"); return false; }
+        System.IO.File.WriteAllLines(FileResoconto, r.Select(kv => $"{kv.Key}={kv.Value}"));
+        Console.WriteLine($"  resoconto prima del riavvio: rituali={r["rituali"]} santuario={r["santuario"]} " +
+                          $"carestie={r["carestie"]} giocatori={r["giocatori"]} ingressi={r["ingressi"]}");
+        return true;
+    }
+
+    public static bool ResocontoVerifica(string token, string host, int port)
+    {
+        if (!System.IO.File.Exists(FileResoconto)) { Console.WriteLine("  FALLITA: manca il resoconto di prima del riavvio"); return false; }
+        var prima = System.IO.File.ReadAllLines(FileResoconto).Select(l => l.Split('=')).ToDictionary(p => p[0], p => p[1]);
+        System.IO.File.Delete(FileResoconto);
+
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+        var r = LeggiResoconto(s);
+        if (r.Count == 0) { Console.WriteLine("  FALLITA: il comando resoconto non risponde"); return false; }
+        Console.WriteLine($"  resoconto dopo il riavvio: rituali={r["rituali"]} santuario={r["santuario"]} " +
+                          $"carestie={r["carestie"]} giocatori={r["giocatori"]} ingressi={r["ingressi"]}");
+
+        bool ok = true;
+        void Male(string perche) { Console.WriteLine($"  FALLITA: {perche}"); ok = false; }
+        int Era(string k) => Sonda.Numero(prima, k);
+        int E(string k) => Sonda.Numero(r, k);
+
+        foreach (var k in new[] { "rituali", "casa", "nessuno", "altrui", "santuario" })
+            if (E(k) != Era(k)) Male($"{k} cambiato col riavvio: {Era(k)} -> {E(k)}");
+        if (E("carestie") < Era("carestie")) Male("si sono perse delle carestie");
+        // Dopo il riavvio rientrano solo sonde gia' viste oggi: nessun doppione.
+        if (r["giorno"] == prima["giorno"] && (E("giocatori") != Era("giocatori") || E("ingressi") <= Era("ingressi")))
+            Male($"giocatori {Era("giocatori")} -> {E("giocatori")}, ingressi {Era("ingressi")} -> {E("ingressi")}");
+        return ok;
+    }
+
     // ---- 7. catalogo: si ottiene la ricetta che si e' chiesta -----------------
     //
     // E' la ragione per cui la scelta viaggia come indice e non come lista di

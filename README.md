@@ -56,6 +56,21 @@ cose: non sporcare la partita vera — è già successo, uno stendardo di prova 
 rivendicato un settore — e restare ripetibile, perché una prova che eredita lo
 stato della precedente passa o fallisce a seconda di quante volte l'hai lanciata.
 
+## Il resoconto del mondo
+
+Il server raccoglie, dentro il salvataggio del mondo, chi si collega ogni giorno,
+i rituali (e di chi era la terra), i riti del santuario e le carestie, senza nomi
+di giocatori. Per leggerlo, con Docker acceso, dalla cartella del game server:
+
+```
+dotnet run --no-build -- --report
+```
+
+Legge l'ultimo salvataggio senza avviare il gioco. In gioco, il comando admin
+`resoconto` dà i conti in una riga.
+
+## Carico
+
 `bench.ps1` misura le due modalità **di fila nella stessa sessione**. Due misure
 prese in momenti diversi, con la macchina in stati diversi, non si confrontano: è
 proprio questo che aveva reso sbagliata la prima conclusione sui differenziali.
