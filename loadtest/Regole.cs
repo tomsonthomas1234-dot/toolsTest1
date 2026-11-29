@@ -15274,19 +15274,20 @@ static class Regole
             if (l3 == 0 || r.Parola?.State != VillageDialog.Completed || a.Cristalli(CrystalType.Common) != 2)
                 Male("dopo tre belve il vecchio doveva dare il secondo cristallo Comune");
 
-            // Nei villaggi Rari, per ora, nessuna quest vera (A9j).
-            if (!TrovaVillaggio(a, 2, out int raro, out float rx, out float rz, out ulong vraro)) Male("nessun villaggio Raro");
+            // Nel villaggio del centro, per ora, nessuna quest vera (A9k); i
+            // Rari hanno la loro prova ("quest rare").
+            if (!TrovaVillaggio(a, 3, out int epico, out float ex, out float ez, out ulong vepico)) Male("nessun villaggio Epico");
             else
             {
-                Vai(a, rx + 1.5f, rz);
+                Vai(a, ex + 1.5f, ez);
                 Pausa(1);
-                Parla(a, vraro, VillageAction.Talk);
-                Parla(a, vraro, VillageAction.Accept);
-                r = Parla(a, vraro, VillageAction.Talk);
-                st = a.ChiediAdmin($"villaggi stato {raro}", "stato villaggio: ") ?? "";
-                Console.WriteLine($"  villaggio Raro {raro}: {RigaParola(r)}; {st}");
+                Parla(a, vepico, VillageAction.Talk);
+                Parla(a, vepico, VillageAction.Accept);
+                r = Parla(a, vepico, VillageAction.Talk);
+                st = a.ChiediAdmin($"villaggi stato {epico}", "stato villaggio: ") ?? "";
+                Console.WriteLine($"  villaggio Epico {epico}: {RigaParola(r)}; {st}");
                 if (r.Parola?.State != VillageDialog.Accepted || !st.Contains("quest nessuna"))
-                    Male("il villaggio Raro non doveva ancora avere una quest vera");
+                    Male("il villaggio Epico non doveva ancora avere una quest vera");
             }
         }
         finally
@@ -15304,6 +15305,155 @@ static class Regole
         }
 
         if (ok) Console.WriteLine("  OK: le quest Comuni danno un cristallo Comune a chi le finisce, e il villaggio ricomincia");
+        return ok;
+    }
+
+    /// Il posto e il vecchio di un villaggio qualunque, per numero.
+    static bool DoveVillaggio(Sonda s, int n, out float x, out float z, out ulong vecchio)
+    {
+        x = z = 0f; vecchio = 0;
+        var p = s.ChiediAdmin($"villaggi dove {n}", "villaggio: ")?.Split(", ");
+        return p is { Length: 4 } &&
+               float.TryParse(p[1].Substring(2), System.Globalization.NumberStyles.Float, Inv, out x) &&
+               float.TryParse(p[2].Substring(2), System.Globalization.NumberStyles.Float, Inv, out z) &&
+               ulong.TryParse(p[3].Substring("vecchio ".Length), out vecchio);
+    }
+
+    public static bool QuestRare(string tokenA, string tokenB, string host, int port)
+    {
+        Console.WriteLine("--- quest rare: portare il fagotto del vecchio a un villaggio lontano, senza cadere, e tornare per un cristallo Raro");
+
+        using var a = new Sonda(tokenA, host, port);
+        using var b = new Sonda(tokenB, host, port);
+        if (!a.AttendiPronta() || !b.AttendiPronta()) { Console.WriteLine("  FALLITA: le sonde non sono entrate in gioco"); return false; }
+
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+        void Pausa(double secondi) { a.Attendi(() => false, secondi); b.Attendi(() => false, 0.1); }
+        void Vai(Sonda s, float px, float pz)
+        {
+            s.Admin($"tp {px.ToString(Inv)} {pz.ToString(Inv)}");
+            s.Attendi(() => Dist(s.X, s.Z, px, pz) < 1f, 8);
+        }
+
+        try
+        {
+            a.Admin("villaggi torna");
+            a.Admin("villaggi azzera");
+            a.Admin("setvitality 1");
+            a.Admin("setfaction 1");
+            b.Admin("setfaction 2");
+            a.Admin("clearinv");
+            a.Admin("sethp 1000");
+            a.ChiediAdmin("segnoprova si", "segno di prova: ");
+            b.ChiediAdmin("segnoprova si", "segno di prova: ");
+            Pausa(1.5);
+
+            if (!TrovaVillaggio(a, 2, out int n, out float x, out float z, out ulong vecchio))
+            { Male("nessun villaggio Raro"); return false; }
+            string Stato() => a.ChiediAdmin($"villaggi stato {n}", "stato villaggio: ") ?? "";
+            var st = Stato();
+            Console.WriteLine($"  villaggio Raro {n}: {st}");
+            if (!st.Contains("quest consegna") || Campo(st, "verso") < 0 || Campo(st, "verso") == n)
+                Male("il villaggio Raro doveva offrire una consegna verso un altro villaggio");
+
+            // Si sceglie di nuovo, per partire puliti, e si guarda dove va il fagotto.
+            var q = a.ChiediAdmin($"villaggi quest {n} consegna", "villaggi: ") ?? "";
+            int meta = Campo(q, "verso");
+            if (meta < 0 || !DoveVillaggio(a, meta, out float mx, out float mz, out ulong mvecchio))
+            { Male($"la consegna non aveva un villaggio d'arrivo ({q})"); return false; }
+            float lontano = Dist(x, z, mx, mz);
+            Console.WriteLine($"  fagotto dal villaggio {n} al {meta}, a {lontano:F0} m");
+            if (lontano < 250f) Male("il villaggio d'arrivo doveva stare ad almeno 250 m");
+
+            // Accettata al buio: solo adesso il vecchio dice dove andare, a voce.
+            Vai(a, x + 1.5f, z);
+            Pausa(1);
+            Parla(a, vecchio, VillageAction.Talk);
+            var r = Parla(a, vecchio, VillageAction.Accept);
+            Console.WriteLine($"  accettata: {RigaParola(r)}: {r.Parola?.Text}");
+            string testo = r.Parola?.Text ?? "";
+            if (r.Parola?.State != VillageDialog.Accepted || !testo.Contains("fagotto") ||
+                !(testo.Contains("nord") || testo.Contains("sud") || testo.Contains("est") || testo.Contains("ovest")) ||
+                testo.Contains("cristallo", StringComparison.OrdinalIgnoreCase))
+                Male("accettata, il vecchio doveva dare il fagotto e dire la direzione, senza nominare il cristallo");
+
+            r = Parla(a, vecchio, VillageAction.Talk);
+            Console.WriteLine($"  prima di partire: {RigaParola(r)}: {r.Parola?.Text}");
+            if (r.Parola?.State != VillageDialog.Accepted || a.Cristalli(CrystalType.Rare) != 0)
+                Male("senza consegna la quest doveva restare aperta");
+
+            // Chi cade perde il fagotto: all'arrivo non c'e niente da consegnare.
+            a.Admin("aterra cadi");
+            Pausa(1);
+            a.Admin("aterra rialza");
+            a.Admin("sethp 1000");
+            Pausa(0.5);
+            st = Stato();
+            Console.WriteLine($"  caduta: {st}");
+            if (Campo(st, "belve") != 2) Male("cadendo il fagotto doveva andare perso");
+            Vai(a, mx + 1.5f, mz);
+            Pausa(1);
+            r = Parla(a, mvecchio, VillageAction.Talk);
+            Console.WriteLine($"  all'arrivo senza fagotto: {RigaParola(r)}: {r.Parola?.Text}");
+            if (r.Parola?.State != VillageDialog.Offer || Campo(Stato(), "belve") != 2)
+                Male("senza fagotto il vecchio d'arrivo doveva solo offrire la sua quest");
+
+            // Si torna a prenderne un altro.
+            Vai(a, x + 1.5f, z);
+            Pausa(1);
+            r = Parla(a, vecchio, VillageAction.Talk);
+            Console.WriteLine($"  un altro fagotto: {RigaParola(r)}: {r.Parola?.Text}");
+            if (r.Parola?.State != VillageDialog.Accepted || !(r.Parola.Text.Contains("un altro")) || Campo(Stato(), "belve") != 0)
+                Male("il vecchio doveva ridare il fagotto perso");
+
+            // B non porta niente: al villaggio d'arrivo ha solo la sua offerta.
+            Vai(b, mx - 1.5f, mz);
+            Pausa(1);
+            var rb = Parla(b, mvecchio, VillageAction.Talk);
+            Console.WriteLine($"  B all'arrivo: {RigaParola(rb)}");
+            if (rb.Parola?.State != VillageDialog.Offer) Male("chi non porta il fagotto doveva avere solo l'offerta");
+            Vai(b, x - 60f, z);
+
+            // Consegna, e la seconda volta il vecchio d'arrivo parla della sua quest.
+            Vai(a, mx + 1.5f, mz);
+            Pausa(1);
+            r = Parla(a, mvecchio, VillageAction.Talk);
+            st = Stato();
+            Console.WriteLine($"  consegna: {RigaParola(r)}: {r.Parola?.Text}; {st}");
+            if (r.Parola?.State != VillageDialog.Accepted || !r.Parola.Text.Contains("arrivato") || Campo(st, "belve") != 1)
+                Male("al villaggio d'arrivo il fagotto doveva essere consegnato");
+            r = Parla(a, mvecchio, VillageAction.Talk);
+            if (r.Parola?.State != VillageDialog.Offer) Male("consegnato il fagotto, il vecchio d'arrivo doveva offrire la sua quest");
+            if (a.Cristalli(CrystalType.Rare) != 0) Male("il premio doveva darlo solo chi aveva mandato il fagotto");
+
+            // Di ritorno: il cristallo Raro, e il villaggio ricomincia.
+            Vai(a, x + 1.5f, z);
+            Pausa(1);
+            r = Parla(a, vecchio, VillageAction.Talk);
+            a.Attendi(() => a.Cristalli(CrystalType.Rare) == 1, 3);
+            st = Stato();
+            Console.WriteLine($"  di ritorno: {RigaParola(r)}: {r.Parola?.Text}; cristalli rari {a.Cristalli(CrystalType.Rare)}; {st}");
+            if (r.Parola?.State != VillageDialog.Completed || a.Cristalli(CrystalType.Rare) != 1)
+                Male("di ritorno il vecchio doveva dare un cristallo Raro");
+            if (!st.EndsWith("risposta nessuna") || !st.Contains("quest consegna") || Campo(st, "verso") < 0)
+                Male("finita la consegna il villaggio doveva offrirne una nuova");
+        }
+        finally
+        {
+            a.ChiediAdmin("segnoprova si", "segno di prova: ");
+            a.Admin("aterra rialza");
+            a.Admin("sethp 1000");
+            a.Admin("clearinv");
+            a.Admin("tp 30 30");
+            b.Admin("tp 32 30");
+            a.Admin("villaggi azzera");
+            Pausa(2);
+            a.Admin("villaggi via");
+            Pausa(0.5);
+        }
+
+        if (ok) Console.WriteLine("  OK: le quest Rare mandano un fagotto lontano, cadendo lo si perde, e chi lo consegna riceve un cristallo Raro");
         return ok;
     }
 
@@ -15327,9 +15477,11 @@ static class Regole
         var r = Parla(s, vecchio, VillageAction.Accept);
         AbbattiUnaBelva(s);
         s.ChiediAdmin($"villaggi uccidi {raro}", "villaggi: ");
+        // e la consegna del villaggio Raro: il villaggio d'arrivo deve restare (A9j1)
+        int verso = Campo(s.ChiediAdmin($"villaggi stato {raro}", "stato villaggio: "), "verso");
         s.Admin("tp 30 30");
         s.Attendi(() => false, 7);   // un salvataggio passa (ogni 5 secondi)
-        System.IO.File.WriteAllText(FileVillaggi, string.Create(Inv, $"{n};{x:F2};{z:F2};{raro};{rx:F2};{rz:F2}"));
+        System.IO.File.WriteAllText(FileVillaggi, string.Create(Inv, $"{n};{x:F2};{z:F2};{raro};{rx:F2};{rz:F2};{verso}"));
         Console.WriteLine($"  villaggi prima del riavvio: quest {RigaParola(r)} al villaggio {n}, annientato il {raro}");
         return r.Parola?.State == VillageDialog.Accepted;
     }
@@ -15341,15 +15493,16 @@ static class Regole
         if (!TrovaVillaggio(s, 1, out int n, out float x, out float z, out _) ||
             !TrovaVillaggio(s, 2, out int raro, out float rx, out float rz, out _))
         { Console.WriteLine("  FALLITA: villaggi non trovati dopo il riavvio"); return false; }
-        var posti = string.Create(Inv, $"{n};{x:F2};{z:F2};{raro};{rx:F2};{rz:F2}");
         var prima = System.IO.File.ReadAllText(FileVillaggi);
         var mio = s.ChiediAdmin($"villaggi stato {n}", "stato villaggio: ");
         var suo = s.ChiediAdmin($"villaggi stato {raro}", "stato villaggio: ");
+        var posti = string.Create(Inv, $"{n};{x:F2};{z:F2};{raro};{rx:F2};{rz:F2};{Campo(suo, "verso")}");
         Console.WriteLine($"  villaggi dopo il riavvio: posti {posti} (prima {prima}); {mio}; {suo}");
         s.Admin("villaggi azzera");
         s.Admin("tp 30 30");
         s.Attendi(() => false, 1);
         if (posti != prima || mio == null || !mio.EndsWith("quest caccia, belve 1, risposta accettata") ||
+            Campo(suo, "verso") < 0 || !suo.Contains("quest consegna") ||
             Campo(suo, "vivi") != 0 || Campo(suo, "annientato") != 1 || Campo(suo, "ostili") != 2 ||
             Campo(suo, "fra") < 500 || Campo(suo, "fra") > 600)
         { Console.WriteLine("  FALLITA: posti, risposta e villaggio annientato dovevano restare com'erano"); return false; }
