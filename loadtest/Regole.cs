@@ -15153,6 +15153,160 @@ static class Regole
         return ok;
     }
 
+    // ---- le quest Comuni dei villaggi (A9i) ------------------------------------
+
+    /// Fa nascere un lupo accanto alla sonda e lo abbatte a suo nome, come un
+    /// colpo vero; poi lo toglie dal mondo di prova. Ritorna l'id, 0 se non c'era.
+    static ulong AbbattiUnaBelva(Sonda s)
+    {
+        s.Admin("spawn wolf");
+        s.Attendi(() => false, 0.4);
+        var r = s.ChiediAdmin("villaggi abbatti", "villaggi: ");
+        ulong id = r != null && r.StartsWith("abbattuta ") && ulong.TryParse(r.Substring(10), out var i) ? i : 0;
+        if (id != 0) s.Admin($"remove {id}");
+        return id;
+    }
+
+    public static bool QuestComuni(string tokenA, string tokenB, string host, int port)
+    {
+        Console.WriteLine("--- quest comuni: portare legno e pietra o abbattere tre belve, e il vecchio da' un cristallo Comune");
+
+        using var a = new Sonda(tokenA, host, port);
+        using var b = new Sonda(tokenB, host, port);
+        if (!a.AttendiPronta() || !b.AttendiPronta()) { Console.WriteLine("  FALLITA: le sonde non sono entrate in gioco"); return false; }
+
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+        void Pausa(double secondi) { a.Attendi(() => false, secondi); b.Attendi(() => false, 0.1); }
+        void Vai(Sonda s, float px, float pz)
+        {
+            s.Admin($"tp {px.ToString(Inv)} {pz.ToString(Inv)}");
+            s.Attendi(() => Dist(s.X, s.Z, px, pz) < 1f, 8);
+        }
+
+        try
+        {
+            a.Admin("villaggi torna");
+            a.Admin("villaggi azzera");
+            a.Admin("setvitality 1");
+            a.Admin("setfaction 1");
+            b.Admin("setfaction 2");
+            a.Admin("clearinv");
+            a.Admin("sethp 1000");
+            a.ChiediAdmin("segnoprova si", "segno di prova: ");
+            b.ChiediAdmin("segnoprova si", "segno di prova: ");
+            Pausa(1.5);
+
+            if (!TrovaVillaggio(a, 1, out int n, out float x, out float z, out ulong vecchio))
+            { Male("nessun villaggio Comune"); return false; }
+            string Stato() => a.ChiediAdmin($"villaggi stato {n}", "stato villaggio: ") ?? "";
+            Vai(b, x - 60f, z);
+
+            // Portare: accettata al buio, poi il vecchio dice cosa vuole.
+            a.ChiediAdmin($"villaggi quest {n} porta", "villaggi: ");
+            Vai(a, x + 1.5f, z);
+            Pausa(1);
+            Parla(a, vecchio, VillageAction.Talk);
+            var r = Parla(a, vecchio, VillageAction.Accept);
+            Console.WriteLine($"  portare, accettata: {RigaParola(r)}: {r.Parola?.Text}");
+            if (r.Parola?.State != VillageDialog.Accepted || !r.Parola.Text.Contains("pietre") ||
+                r.Parola.Text.Contains("cristallo", StringComparison.OrdinalIgnoreCase))
+                Male("accettata, il vecchio doveva chiedere legna e pietre senza nominare il cristallo");
+
+            // A mani vuote non basta.
+            string st;
+            r = Parla(a, vecchio, VillageAction.Talk);
+            Console.WriteLine($"  a mani vuote: {RigaParola(r)}: {r.Parola?.Text}");
+            if (r.Parola?.State != VillageDialog.Accepted || a.Cristalli(CrystalType.Common) != 0)
+                Male("senza legna e pietre la quest doveva restare aperta");
+
+            // Intanto B (fazione 2) attacca il villaggio: ostile a lei.
+            // (il primo che cade e il vecchio: lo si fa tornare subito)
+            b.ChiediAdmin($"villaggi uccidi {n} 1", "villaggi: ");
+            a.Admin("villaggi matura");
+            Pausa(1.5);
+            st = Stato();
+            Console.WriteLine($"  dopo l'attacco di B: {st}");
+            if (Campo(st, "ostili") != 4 || Campo(st, "vivi") != 4)
+                Male("attaccato da B, il villaggio doveva essere ostile alla fazione 2, con tutti in piedi");
+
+            a.Admin("give Wood 25");
+            a.Admin("give Stone 10");
+            a.Attendi(() => a.Quanti(ItemType.Wood) == 25 && a.Quanti(ItemType.Stone) == 10, 5);
+            r = Parla(a, vecchio, VillageAction.Talk);
+            a.Attendi(() => a.Cristalli(CrystalType.Common) == 1 && a.Quanti(ItemType.Stone) == 0, 3);
+            st = Stato();
+            Console.WriteLine($"  con la roba: {RigaParola(r)}: {r.Parola?.Text}; legno {a.Quanti(ItemType.Wood)}, " +
+                              $"pietra {a.Quanti(ItemType.Stone)}, cristalli comuni {a.Cristalli(CrystalType.Common)}; {st}");
+            if (r.Parola?.State != VillageDialog.Completed || a.Cristalli(CrystalType.Common) != 1 ||
+                a.Quanti(ItemType.Wood) != 5 || a.Quanti(ItemType.Stone) != 0)
+                Male("con 25 legna e 10 pietre il vecchio doveva prenderne 20 e 10 e dare un cristallo Comune");
+            if (Campo(st, "ostili") != 0 || !st.EndsWith("risposta nessuna"))
+                Male("finita la quest il villaggio doveva ricominciare: nessuna fazione ostile, nessuna risposta");
+
+            // Quest nuova per tutti.
+            r = Parla(a, vecchio, VillageAction.Talk);
+            Console.WriteLine($"  dopo: {RigaParola(r)}");
+            if (r.Parola?.State != VillageDialog.Offer) Male("dopo la quest il vecchio doveva offrirne una nuova");
+
+            // Cacciare: contano solo le belve abbattute da chi ha accettato.
+            a.ChiediAdmin($"villaggi quest {n} caccia", "villaggi: ");
+            Vai(b, x + 6f, z + 6f);
+            Pausa(1);
+            ulong diB = AbbattiUnaBelva(b);
+            Vai(b, x - 60f, z);
+            Parla(a, vecchio, VillageAction.Talk);
+            r = Parla(a, vecchio, VillageAction.Accept);
+            Console.WriteLine($"  cacciare, accettata: {RigaParola(r)}: {r.Parola?.Text}");
+            if (r.Parola?.State != VillageDialog.Accepted || !r.Parola.Text.Contains("belve"))
+                Male("accettata, il vecchio doveva parlare delle belve");
+            ulong l1 = AbbattiUnaBelva(a), l2 = AbbattiUnaBelva(a);
+            r = Parla(a, vecchio, VillageAction.Talk);
+            st = Stato();
+            Console.WriteLine($"  due belve (lupi {l1}, {l2}; di B {diB}): {RigaParola(r)}: {r.Parola?.Text}; {st}");
+            if (l1 == 0 || l2 == 0 || diB == 0 || Campo(st, "belve") != 2 || r.Parola?.State != VillageDialog.Accepted)
+                Male("dopo due belve (e una di B, che non conta) la quest doveva restare aperta, a 2");
+            ulong l3 = AbbattiUnaBelva(a);
+            Pausa(0.5);
+            r = Parla(a, vecchio, VillageAction.Talk);
+            a.Attendi(() => a.Cristalli(CrystalType.Common) == 2, 3);
+            Console.WriteLine($"  tre belve: {RigaParola(r)}; cristalli comuni {a.Cristalli(CrystalType.Common)}");
+            if (l3 == 0 || r.Parola?.State != VillageDialog.Completed || a.Cristalli(CrystalType.Common) != 2)
+                Male("dopo tre belve il vecchio doveva dare il secondo cristallo Comune");
+
+            // Nei villaggi Rari, per ora, nessuna quest vera (A9j).
+            if (!TrovaVillaggio(a, 2, out int raro, out float rx, out float rz, out ulong vraro)) Male("nessun villaggio Raro");
+            else
+            {
+                Vai(a, rx + 1.5f, rz);
+                Pausa(1);
+                Parla(a, vraro, VillageAction.Talk);
+                Parla(a, vraro, VillageAction.Accept);
+                r = Parla(a, vraro, VillageAction.Talk);
+                st = a.ChiediAdmin($"villaggi stato {raro}", "stato villaggio: ") ?? "";
+                Console.WriteLine($"  villaggio Raro {raro}: {RigaParola(r)}; {st}");
+                if (r.Parola?.State != VillageDialog.Accepted || !st.Contains("quest nessuna"))
+                    Male("il villaggio Raro non doveva ancora avere una quest vera");
+            }
+        }
+        finally
+        {
+            a.ChiediAdmin("segnoprova si", "segno di prova: ");
+            a.Admin("aterra rialza");
+            a.Admin("sethp 1000");
+            a.Admin("clearinv");
+            a.Admin("tp 30 30");
+            b.Admin("tp 32 30");
+            a.Admin("villaggi azzera");
+            Pausa(2);
+            a.Admin("villaggi via");
+            Pausa(0.5);
+        }
+
+        if (ok) Console.WriteLine("  OK: le quest Comuni danno un cristallo Comune a chi le finisce, e il villaggio ricomincia");
+        return ok;
+    }
+
     /// Prima del riavvio: una quest accettata in un villaggio Comune e un
     /// villaggio Raro annientato.
     public static bool VillaggiPrepara(string token, string host, int port)
@@ -15168,8 +15322,10 @@ static class Regole
         s.Admin($"tp {(x + 1.5f).ToString(Inv)} {z.ToString(Inv)}");
         s.Attendi(() => Dist(s.X, s.Z, x + 1.5f, z) < 1f, 8);
         s.Attendi(() => false, 1);
+        s.ChiediAdmin($"villaggi quest {n} caccia", "villaggi: ");   // e una belva gia abbattuta (A9i)
         Parla(s, vecchio, VillageAction.Talk);
         var r = Parla(s, vecchio, VillageAction.Accept);
+        AbbattiUnaBelva(s);
         s.ChiediAdmin($"villaggi uccidi {raro}", "villaggi: ");
         s.Admin("tp 30 30");
         s.Attendi(() => false, 7);   // un salvataggio passa (ogni 5 secondi)
@@ -15193,7 +15349,7 @@ static class Regole
         s.Admin("villaggi azzera");
         s.Admin("tp 30 30");
         s.Attendi(() => false, 1);
-        if (posti != prima || mio == null || !mio.EndsWith("risposta accettata") ||
+        if (posti != prima || mio == null || !mio.EndsWith("quest caccia, belve 1, risposta accettata") ||
             Campo(suo, "vivi") != 0 || Campo(suo, "annientato") != 1 || Campo(suo, "ostili") != 2 ||
             Campo(suo, "fra") < 500 || Campo(suo, "fra") > 600)
         { Console.WriteLine("  FALLITA: posti, risposta e villaggio annientato dovevano restare com'erano"); return false; }

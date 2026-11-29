@@ -174,6 +174,7 @@ if (modoRegole)
         ("vene di cristallo",       () => Regole.VeneDiCristallo(tokens[1], host, port)),
         ("radicati",                () => Regole.IRadicati(tokens[1], host, port)),
         ("villaggi",                () => Regole.IVillaggi(tokens[1], tokens[0], host, port)),
+        ("quest comuni",            () => Regole.QuestComuni(tokens[1], tokens[0], host, port)),
         // Presto: per provare la soglia il mondo non deve essere gia' pieno di
         // Precursori lasciati dalle prove di dopo.
         ("tetto dei precursori",    () => Regole.TettoDeiPrecursori(tokens[1], tokens[0], host, port)),
