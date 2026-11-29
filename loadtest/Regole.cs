@@ -15354,8 +15354,10 @@ static class Regole
             string Stato() => a.ChiediAdmin($"villaggi stato {n}", "stato villaggio: ") ?? "";
             var st = Stato();
             Console.WriteLine($"  villaggio Raro {n}: {st}");
-            if (!st.Contains("quest consegna") || Campo(st, "verso") < 0 || Campo(st, "verso") == n)
-                Male("il villaggio Raro doveva offrire una consegna verso un altro villaggio");
+            // Il villaggio Raro offre la consegna o la belva forte (A9j2), a caso.
+            if (!(st.Contains("quest consegna") && Campo(st, "verso") >= 0 && Campo(st, "verso") != n) &&
+                !(st.Contains("quest belva") && Campo(st, "verso") == -1))
+                Male("il villaggio Raro doveva offrire una consegna verso un altro villaggio, o la belva forte");
 
             // Si sceglie di nuovo, per partire puliti, e si guarda dove va il fagotto.
             var q = a.ChiediAdmin($"villaggi quest {n} consegna", "villaggi: ") ?? "";
@@ -15436,8 +15438,9 @@ static class Regole
             Console.WriteLine($"  di ritorno: {RigaParola(r)}: {r.Parola?.Text}; cristalli rari {a.Cristalli(CrystalType.Rare)}; {st}");
             if (r.Parola?.State != VillageDialog.Completed || a.Cristalli(CrystalType.Rare) != 1)
                 Male("di ritorno il vecchio doveva dare un cristallo Raro");
-            if (!st.EndsWith("risposta nessuna") || !st.Contains("quest consegna") || Campo(st, "verso") < 0)
-                Male("finita la consegna il villaggio doveva offrirne una nuova");
+            if (!st.EndsWith("risposta nessuna") ||
+                !((st.Contains("quest consegna") && Campo(st, "verso") >= 0) || st.Contains("quest belva")))
+                Male("finita la consegna il villaggio doveva offrire una quest nuova");
         }
         finally
         {
@@ -15454,6 +15457,155 @@ static class Regole
         }
 
         if (ok) Console.WriteLine("  OK: le quest Rare mandano un fagotto lontano, cadendo lo si perde, e chi lo consegna riceve un cristallo Raro");
+        return ok;
+    }
+
+    /// La belva forte di un villaggio (A9j2), dalla risposta di "villaggi belva <n>":
+    /// id, dove sta, la casa, viva, vita e vita piena.
+    static bool LeggiBelva(Sonda s, int n, out ulong id, out float x, out float z, out string riga)
+    {
+        id = 0; x = z = 0f;
+        riga = s.ChiediAdmin($"villaggi belva {n}", "belva: ") ?? "";
+        var p = riga.Split(", ");
+        float F(string nome) =>
+            p.FirstOrDefault(q => q.StartsWith(nome + " ")) is { } q &&
+            float.TryParse(q.Substring(nome.Length + 1), System.Globalization.NumberStyles.Float, Inv, out var f) ? f : float.NaN;
+        x = F("x"); z = F("z");
+        return p.Length > 0 && p[0].StartsWith("id ") && ulong.TryParse(p[0].Substring(3), out id) && !float.IsNaN(x);
+    }
+
+    /// "casa X Z" dalla risposta di "villaggi belva".
+    static string CasaBelva(string riga) =>
+        riga.Split(", ").FirstOrDefault(q => q.StartsWith("casa ")) ?? "";
+
+    public static bool BelvaForte(string tokenA, string tokenB, string host, int port)
+    {
+        Console.WriteLine("--- belva forte: il vecchio Raro dice solo a voce dove sta un lupo grosso; chi lo abbatte dopo aver accettato riceve un cristallo Raro");
+
+        using var a = new Sonda(tokenA, host, port);
+        using var b = new Sonda(tokenB, host, port);
+        if (!a.AttendiPronta() || !b.AttendiPronta()) { Console.WriteLine("  FALLITA: le sonde non sono entrate in gioco"); return false; }
+
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+        void Pausa(double secondi) { a.Attendi(() => false, secondi); b.Attendi(() => false, 0.1); }
+        void Vai(Sonda s, float px, float pz)
+        {
+            s.Admin($"tp {px.ToString(Inv)} {pz.ToString(Inv)}");
+            s.Attendi(() => Dist(s.X, s.Z, px, pz) < 1f, 8);
+        }
+
+        try
+        {
+            a.Admin("villaggi torna");
+            a.Admin("villaggi azzera");
+            a.Admin("setvitality 1");
+            a.Admin("setfaction 1");
+            b.Admin("setfaction 2");
+            a.Admin("clearinv");
+            a.Admin("sethp 1000");
+            b.Admin("sethp 1000");
+            a.ChiediAdmin("segnoprova si", "segno di prova: ");
+            b.ChiediAdmin("segnoprova si", "segno di prova: ");
+            Pausa(1.5);
+
+            if (!TrovaVillaggio(a, 2, out int n, out float x, out float z, out ulong vecchio))
+            { Male("nessun villaggio Raro"); return false; }
+            string Stato() => a.ChiediAdmin($"villaggi stato {n}", "stato villaggio: ") ?? "";
+
+            var q = a.ChiediAdmin($"villaggi quest {n} belva", "villaggi: ") ?? "";
+            if (!q.Contains("quest belva")) { Male($"il villaggio Raro {n} non accetta la quest della belva ({q})"); return false; }
+            if (!LeggiBelva(a, n, out ulong id, out float bx, out float bz, out string riga))
+            { Male($"la belva forte non c'e ({riga})"); return false; }
+            Console.WriteLine($"  villaggio Raro {n} a {x:F0},{z:F0}; belva: {riga}");
+            int piena = Campo(riga, "piena");
+            if (Campo(riga, "viva") != 1 || piena < 300 || Campo(riga, "vita") != piena || Campo(riga, "danno") < 20)
+                Male("la belva doveva essere viva e molto piu forte di un lupo (360 di vita, 22 di danno a terra piena)");
+            if (Dist(x, z, bx, bz) < 80f)
+                Male("la belva doveva stare su un'altra isola, lontano dal villaggio");
+
+            // Accettata al buio: solo adesso il vecchio dice dove sta, a voce.
+            Vai(a, x + 1.5f, z);
+            Pausa(1);
+            Parla(a, vecchio, VillageAction.Talk);
+            var r = Parla(a, vecchio, VillageAction.Accept);
+            string testo = r.Parola?.Text ?? "";
+            Console.WriteLine($"  accettata: {RigaParola(r)}: {testo}");
+            if (r.Parola?.State != VillageDialog.Accepted || !testo.Contains("lupo") ||
+                !(testo.Contains("nord") || testo.Contains("sud") || testo.Contains("est") || testo.Contains("ovest")) ||
+                !(testo.Contains("rocce") || testo.Contains("palude") || testo.Contains("bosco")) ||
+                testo.Contains("cristallo", StringComparison.OrdinalIgnoreCase))
+                Male("accettata, il vecchio doveva dire direzione e paesaggio della belva, senza nominare il cristallo");
+
+            r = Parla(a, vecchio, VillageAction.Talk);
+            Console.WriteLine($"  prima della caccia: {RigaParola(r)}: {r.Parola?.Text}");
+            if (r.Parola?.State != VillageDialog.Accepted || !(r.Parola.Text.Contains("ancora vivo")) ||
+                a.Cristalli(CrystalType.Rare) != 0)
+                Male("con la belva viva la quest doveva restare aperta");
+
+            // B non ha accettato: se la abbatte lui non conta per nessuno, e la
+            // belva torna forte al suo posto.
+            LeggiBelva(a, n, out _, out bx, out bz, out _);
+            Vai(b, bx + 1f, bz);
+            Pausa(0.5);
+            var ab = b.ChiediAdmin($"villaggi abbatti {id}", "villaggi: ") ?? "";
+            Pausa(0.5);
+            LeggiBelva(a, n, out _, out _, out _, out riga);
+            Console.WriteLine($"  abbattuta da B ({ab}): {riga}; A: {Stato()}");
+            if (!ab.Contains($"abbattuta {id}") || Campo(riga, "viva") != 0 || Campo(riga, "fra") < 500 || Campo(Stato(), "belve") != 0)
+                Male("abbattuta da chi non aveva accettato, la belva doveva cadere per dieci minuti senza contare");
+            a.Admin("villaggi matura");
+            Pausa(1);
+            LeggiBelva(a, n, out _, out bx, out bz, out riga);
+            Console.WriteLine($"  tornata: {riga}");
+            if (Campo(riga, "viva") != 1 || Campo(riga, "vita") != piena)
+                Male("tornata, la belva doveva avere di nuovo tutta la sua vita");
+            Vai(b, x - 60f, z);
+
+            // A la abbatte: conta, ma il premio lo da il vecchio.
+            Vai(a, bx + 1f, bz);
+            Pausa(0.5);
+            var aa = a.ChiediAdmin($"villaggi abbatti {id}", "villaggi: ") ?? "";
+            Pausa(0.5);
+            var st = Stato();
+            Console.WriteLine($"  abbattuta da A ({aa}): {st}");
+            if (!aa.Contains($"abbattuta {id}") || Campo(st, "belve") != 1 || a.Cristalli(CrystalType.Rare) != 0)
+                Male("abbattuta da chi aveva accettato, la belva doveva contare, senza premio sul posto");
+
+            // Di ritorno: il cristallo Raro, e il villaggio ricomincia.
+            Vai(a, x + 1.5f, z);
+            Pausa(1);
+            r = Parla(a, vecchio, VillageAction.Talk);
+            a.Attendi(() => a.Cristalli(CrystalType.Rare) == 1, 3);
+            st = Stato();
+            Console.WriteLine($"  di ritorno: {RigaParola(r)}: {r.Parola?.Text}; cristalli rari {a.Cristalli(CrystalType.Rare)}; {st}");
+            if (r.Parola?.State != VillageDialog.Completed || a.Cristalli(CrystalType.Rare) != 1)
+                Male("di ritorno il vecchio doveva dare un cristallo Raro");
+            if (!st.EndsWith("risposta nessuna") || !(st.Contains("quest consegna") || st.Contains("quest belva")))
+                Male("finita la caccia il villaggio doveva offrire una quest nuova");
+
+            // Con un'altra quest la belva se ne va.
+            a.ChiediAdmin($"villaggi quest {n} consegna", "villaggi: ");
+            LeggiBelva(a, n, out _, out _, out _, out riga);
+            Console.WriteLine($"  con la consegna: {riga}");
+            if (!riga.StartsWith("nessuna")) Male("senza la quest della belva la belva non doveva esserci piu");
+        }
+        finally
+        {
+            a.ChiediAdmin("segnoprova si", "segno di prova: ");
+            a.Admin("aterra rialza");
+            b.Admin("aterra rialza");
+            a.Admin("sethp 1000");
+            a.Admin("clearinv");
+            a.Admin("tp 30 30");
+            b.Admin("tp 32 30");
+            a.Admin("villaggi azzera");
+            Pausa(2);
+            a.Admin("villaggi via");
+            Pausa(0.5);
+        }
+
+        if (ok) Console.WriteLine("  OK: la belva forte sta dove dice il vecchio, conta solo per chi ha accettato, torna forte e da un cristallo Raro");
         return ok;
     }
 
@@ -15476,14 +15628,25 @@ static class Regole
         Parla(s, vecchio, VillageAction.Talk);
         var r = Parla(s, vecchio, VillageAction.Accept);
         AbbattiUnaBelva(s);
+        // e la consegna del villaggio Raro: il villaggio d'arrivo deve restare (A9j1);
+        // la quest dei Rari e a caso (A9j2), qui la si fissa
+        s.ChiediAdmin($"villaggi quest {raro} consegna", "villaggi: ");
         s.ChiediAdmin($"villaggi uccidi {raro}", "villaggi: ");
-        // e la consegna del villaggio Raro: il villaggio d'arrivo deve restare (A9j1)
         int verso = Campo(s.ChiediAdmin($"villaggi stato {raro}", "stato villaggio: "), "verso");
+        // e la belva forte di un altro villaggio Raro: deve tornare nello stesso posto (A9j2)
+        int belva = -1;
+        string casa = "";
+        for (int i = 0; i < 17 && belva < 0; i++)
+        {
+            if (i == n || i == raro) continue;
+            if (!(s.ChiediAdmin($"villaggi quest {i} belva", "villaggi: ") ?? "").Contains("quest belva")) continue;
+            if (LeggiBelva(s, i, out _, out _, out _, out var riga)) { belva = i; casa = CasaBelva(riga); }
+        }
         s.Admin("tp 30 30");
         s.Attendi(() => false, 7);   // un salvataggio passa (ogni 5 secondi)
-        System.IO.File.WriteAllText(FileVillaggi, string.Create(Inv, $"{n};{x:F2};{z:F2};{raro};{rx:F2};{rz:F2};{verso}"));
-        Console.WriteLine($"  villaggi prima del riavvio: quest {RigaParola(r)} al villaggio {n}, annientato il {raro}");
-        return r.Parola?.State == VillageDialog.Accepted;
+        System.IO.File.WriteAllText(FileVillaggi, string.Create(Inv, $"{n};{x:F2};{z:F2};{raro};{rx:F2};{rz:F2};{verso};{belva};{casa}"));
+        Console.WriteLine($"  villaggi prima del riavvio: quest {RigaParola(r)} al villaggio {n}, annientato il {raro}, belva del {belva} ({casa})");
+        return r.Parola?.State == VillageDialog.Accepted && belva >= 0;
     }
 
     public static bool VillaggiVerifica(string token, string host, int port)
@@ -15496,8 +15659,14 @@ static class Regole
         var prima = System.IO.File.ReadAllText(FileVillaggi);
         var mio = s.ChiediAdmin($"villaggi stato {n}", "stato villaggio: ");
         var suo = s.ChiediAdmin($"villaggi stato {raro}", "stato villaggio: ");
-        var posti = string.Create(Inv, $"{n};{x:F2};{z:F2};{raro};{rx:F2};{rz:F2};{Campo(suo, "verso")}");
-        Console.WriteLine($"  villaggi dopo il riavvio: posti {posti} (prima {prima}); {mio}; {suo}");
+        // La belva forte (A9j2): il numero del villaggio sta nel file di prima.
+        var campi = prima.Split(';');
+        int belva = campi.Length >= 9 && int.TryParse(campi[7], out var bn) ? bn : -1;
+        bool belvaViva = LeggiBelva(s, belva, out _, out _, out _, out var rigaBelva);
+        var posti = string.Create(Inv, $"{n};{x:F2};{z:F2};{raro};{rx:F2};{rz:F2};{Campo(suo, "verso")};{belva};{CasaBelva(rigaBelva)}");
+        Console.WriteLine($"  villaggi dopo il riavvio: posti {posti} (prima {prima}); {mio}; {suo}; belva: {rigaBelva}");
+        if (!belvaViva || Campo(rigaBelva, "viva") != 1 || Campo(rigaBelva, "piena") <= 60)
+        { Console.WriteLine("  FALLITA: dopo il riavvio la belva forte doveva esserci, viva e forte"); return false; }
         s.Admin("villaggi azzera");
         s.Admin("tp 30 30");
         s.Attendi(() => false, 1);
