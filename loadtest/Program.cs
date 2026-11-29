@@ -149,6 +149,9 @@ if (modoRegole)
         ("avvisi sugli unici",      () => Regole.AvvisiSugliUnici(tokens[1], tokens[0], host, port)),
         // Prima di ogni era rigogliosa: le vene si contano com'e' nato il mondo.
         ("vene di cristallo",       () => Regole.VeneDiCristallo(tokens[1], host, port)),
+        // Presto: per provare la soglia il mondo non deve essere gia' pieno di
+        // Precursori lasciati dalle prove di dopo.
+        ("tetto dei precursori",    () => Regole.TettoDeiPrecursori(tokens[1], tokens[0], host, port)),
         ("carestia",                () => Regole.Carestia(tokens[1], tokens[0], host, port)),
         ("echi",                    () => Regole.Echi(tokens[1], tokens[0], host, port)),
         ("riparazione",             () => Regole.Riparazione(tokens[1], tokens[0], host, port)),

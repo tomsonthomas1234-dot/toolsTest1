@@ -131,6 +131,10 @@ sealed class Sonda : IDisposable
     public static int Numero(Dictionary<string, string> stato, string chiave) =>
         stato.TryGetValue(chiave, out var v) && int.TryParse(v, out int n) ? n : -1;
 
+    /// Il tetto e il conto dei Precursori secondo il server (comando admin
+    /// "precursori", A9c).
+    public Dictionary<string, string> StatoPrecursori() => StatoAdmin("precursori", "");
+
     Dictionary<string, string> StatoAdmin(string comando, string argomenti)
     {
         string Testa = comando + ": ";
@@ -244,12 +248,14 @@ sealed class Sonda : IDisposable
         MandaBaule(new ChestTransferCommand { ChestId = id, PeekOnly = true });
     }
 
-    public void SpostaNelBaule(ulong id, ItemType tipo, int quanti, ulong istanza, bool deposita)
+    public void SpostaNelBaule(ulong id, ItemType tipo, int quanti, ulong istanza, bool deposita,
+                               byte sottotipo = 0)
     {
         UltimoBaule = null;
         MandaBaule(new ChestTransferCommand
         {
-            ChestId = id, Type = tipo, Count = quanti, InstanceId = istanza, Deposit = deposita,
+            ChestId = id, Type = tipo, Subtype = sottotipo, Count = quanti,
+            InstanceId = istanza, Deposit = deposita,
         });
     }
 
@@ -13981,6 +13987,146 @@ static class Regole
         }
 
         if (ok) Console.WriteLine("  OK: ogni zona il suo grado, un cristallo per vena, ricrescita secondo la terra");
+        return ok;
+    }
+
+    // ---- il tetto dei Precursori (A9c) -----------------------------------------
+    //
+    // Il tetto e' il catalogo degli unici piu' 4. Il conto vede ogni Precursore
+    // che esiste, una volta sola: negli zaini (anche di chi non e' collegato),
+    // nei bauli, a terra, sugli Araldi, sui mini boss dell'orda, e gli unici
+    // forgiati. Si guarda quanto si muove rispetto a com'era il mondo.
+
+    public static bool TettoDeiPrecursori(string tokenA, string tokenB, string host, int port)
+    {
+        Console.WriteLine("--- tetto dei precursori: unici del catalogo piu' 4, e ogni Precursore contato una volta, dovunque stia");
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+
+        using var a = new Sonda(tokenA, host, port);
+        var b = new Sonda(tokenB, host, port);
+        if (!a.AttendiPronta() || !b.AttendiPronta())
+        { b.Dispose(); Console.WriteLine("  FALLITA: le sonde non sono entrate in gioco"); return false; }
+
+        const byte P = (byte)CrystalType.Precursor;
+        const float BX = 380f, BZ = -300f;
+        ulong baule = 0;
+
+        void Pausa(double secondi) => a.Attendi(() => { b?.Attendi(() => true, 0.01); return false; }, secondi);
+        void Pulisci()
+        {
+            a.Admin("echi uccidi");
+            a.Admin("santuario orda uccidi");
+            a.Admin("santuario riposo");
+            a.Admin("contacristalli azzera");
+        }
+
+        try
+        {
+            a.Admin("clearinv"); b.Admin("clearinv");
+            a.Admin($"tp {BX.ToString(Inv)} {BZ.ToString(Inv)}");
+            b.Admin($"tp {BX.ToString(Inv)} {(BZ + 15f).ToString(Inv)}");
+            Pulisci();
+            // Un salvataggio passa (ogni 5 secondi): cosi' i collegati hanno
+            // anche la fotografia in archivio, che non si deve contare.
+            Pausa(7);
+
+            var inizio = a.StatoPrecursori();
+            Console.WriteLine($"  all'inizio: {Sonda.Descrivi(inizio)}");
+            int tetto = Sonda.Numero(inizio, "tetto"), catalogo = Sonda.Numero(inizio, "catalogo");
+            if (catalogo != 14 || tetto != 18) Male($"attesi catalogo 14 e tetto 18, non {catalogo} e {tetto}");
+
+            string[] voci = { "zaini", "scollegati", "bauli", "a terra", "echi", "orda", "doni" };
+
+            // Aspetta che le voci siano quelle di partenza piu' gli scarti dati,
+            // e il totale la loro somma (le voci non dette non si devono muovere).
+            bool Atteso(string passo, params (string Voce, int Piu)[] scarti)
+            {
+                int Voluto(string v) => Sonda.Numero(inizio, v) + scarti.Where(x => x.Voce == v).Sum(x => x.Piu);
+                Dictionary<string, string> st = null;
+                bool Giusto()
+                {
+                    st = a.StatoPrecursori();
+                    int totale = Sonda.Numero(st, "totale");
+                    return voci.All(v => Sonda.Numero(st, v) == Voluto(v))
+                        && totale == voci.Sum(Voluto)
+                        && st.GetValueOrDefault("posto") == (totale < tetto ? "si" : "no");
+                }
+                bool bene = Giusto();
+                for (int i = 0; i < 12 && !bene; i++) { Pausa(0.5); bene = Giusto(); }
+                Console.WriteLine($"  {passo}: {Sonda.Descrivi(st)}");
+                if (!bene)
+                    Male($"{passo}: attesi " + string.Join(", ", voci.Select(v => $"{v} {Voluto(v)}")));
+                return bene;
+            }
+
+            a.Admin("give Crystal 3 Precursor");
+            a.Admin("give Crystal 2 Epic");
+            Atteso("3 Precursori e 2 Epici nello zaino di A", ("zaini", 3));
+
+            b.Admin("give Crystal 2 Precursor");
+            Pausa(7);
+            Atteso("2 a B, collegato e gia' salvato", ("zaini", 5));
+
+            b.Dispose(); b = null;
+            Atteso("B esce", ("zaini", 3), ("scollegati", 2));
+
+            b = new Sonda(tokenB, host, port);
+            if (!b.AttendiPronta()) { Male("B non e' rientrata"); return false; }
+            Atteso("B rientra", ("zaini", 5));
+
+            a.Admin($"build Chest {BX.ToString(Inv)} {BZ.ToString(Inv)}");
+            EntityState visto = null;
+            if (!a.Attendi(() => (visto = a.PiuVicina(EntityType.Chest, BX, BZ)) != null &&
+                                 Dist(visto.X, visto.Z, BX, BZ) < 1f, 10))
+            { Male("il baule non c'e'"); return false; }
+            baule = visto.EntityId;
+            a.SpostaNelBaule(baule, ItemType.Crystal, 1, 0, deposita: true, sottotipo: P);
+            Atteso("1 nel baule", ("zaini", 4), ("bauli", 1));
+
+            a.Admin("santuario orda 1 0 1");
+            Atteso("un mini boss dell'orda ne porta uno", ("zaini", 4), ("bauli", 1), ("orda", 1));
+            a.Admin("santuario orda uccidi");
+            Atteso("il mini boss lo lascia a terra", ("zaini", 4), ("bauli", 1), ("a terra", 1));
+
+            a.Admin("echi evoca Precursor 300 300");
+            Atteso("un Araldo ne porta uno", ("zaini", 4), ("bauli", 1), ("a terra", 1), ("echi", 1));
+            a.Admin("echi uccidi");
+            Atteso("l'Araldo lo lascia a terra", ("zaini", 4), ("bauli", 1), ("a terra", 2));
+            a.Admin("contacristalli azzera");
+            Atteso("tolti quelli a terra", ("zaini", 4), ("bauli", 1));
+
+            string dato = a.ChiediAdmin("unico dai", "unico: ");
+            if (dato == null || dato == "nessuno") Male($"nessun Dono libero da forgiare ({dato})");
+            Atteso("un Dono forgiato conta come un Precursore", ("zaini", 4), ("bauli", 1), ("doni", 1));
+
+            // Fino al tetto: non c'e' piu' posto. Uno in meno, e torna.
+            int manca = tetto - Sonda.Numero(a.StatoPrecursori(), "totale");
+            if (manca < 2) Male($"il mondo di prova e' gia' quasi al tetto (mancano {manca}): la soglia non si puo' provare");
+            else
+            {
+                a.Admin($"give Crystal {manca - 1} Precursor");
+                Atteso("uno sotto il tetto", ("zaini", 4 + manca - 1), ("bauli", 1), ("doni", 1));
+                a.Admin("give Crystal 1 Precursor");
+                Atteso("al tetto", ("zaini", 4 + manca), ("bauli", 1), ("doni", 1));
+                a.SpostaNelBaule(baule, ItemType.Crystal, 1, 0, deposita: false, sottotipo: P);
+                Atteso("ripreso dal baule, sempre al tetto", ("zaini", 5 + manca), ("doni", 1));
+                a.Admin("clearinv");   // il Dono torna libero, i cristalli di A spariscono
+                Atteso("A si svuota: il Dono torna libero", ("zaini", 2));
+            }
+        }
+        finally
+        {
+            Pulisci();
+            if (baule != 0) a.Admin($"remove {baule}");
+            a.Admin("clearinv");
+            a.Admin("tp 30 30");
+            if (b != null) { b.Admin("clearinv"); b.Admin("tp 32 30"); }
+            Pausa(1.5);
+            b?.Dispose();
+        }
+
+        if (ok) Console.WriteLine("  OK: tetto 18, ogni Precursore contato una volta sola, e al tetto non c'e' posto");
         return ok;
     }
 
