@@ -112,12 +112,14 @@ if (modoRegole)
     // La moderazione usa la prima sonda e non la quarta: prima di tutto,
     // e dopo il riavvio per ultima, cosi' non si mette in mezzo.
     if (metaPersistenza == "prepara")
-        return Regole.ModerazionePrepara(tokens[0], host, port)
+        return Regole.RadicatiPrepara(tokens[1], host, port)
+             & Regole.ModerazionePrepara(tokens[0], host, port)
              & Regole.OrdaPrepara(tokens[3], host, port)
              & Regole.PersistenzaPrepara(tokens[3], host, port) ? 0 : 1;
     if (metaPersistenza == "verifica")
         return Regole.PersistenzaVerifica(tokens[3], host, port, "dopo il riavvio")
              & Regole.OrdaVerifica(tokens[3], host, port)
+             & Regole.RadicatiVerifica(tokens[1], host, port)
              & Regole.ModerazioneVerifica(tokens[0], TokenBersaglio, host, port) ? 0 : 1;
 
     // Il terzo account non e' fra gli amministratori: serve proprio a
@@ -149,6 +151,7 @@ if (modoRegole)
         ("avvisi sugli unici",      () => Regole.AvvisiSugliUnici(tokens[1], tokens[0], host, port)),
         // Prima di ogni era rigogliosa: le vene si contano com'e' nato il mondo.
         ("vene di cristallo",       () => Regole.VeneDiCristallo(tokens[1], host, port)),
+        ("radicati",                () => Regole.IRadicati(tokens[1], host, port)),
         // Presto: per provare la soglia il mondo non deve essere gia' pieno di
         // Precursori lasciati dalle prove di dopo.
         ("tetto dei precursori",    () => Regole.TettoDeiPrecursori(tokens[1], tokens[0], host, port)),
@@ -230,7 +233,9 @@ if (modoRegole)
         ("bando",                   () => Regole.Bando(tokens[0], TokenBersaglio, host, port)),
     };
 
-    int falliti = 0;
+    // Le altre prove girano senza le guardie dei cristalli (A9d): stanno
+    // sull'isola centrale, dove molte prove colpiscono e contano bersagli.
+    int falliti = Regole.TogliRadicati(tokens[1], host, port) ? 0 : 1;
     foreach (var (nome, esegui) in prove)
     {
         Console.WriteLine();

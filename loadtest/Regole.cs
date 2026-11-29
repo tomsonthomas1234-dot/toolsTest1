@@ -779,6 +779,25 @@ sealed class Sonda : IDisposable
         }
     }
 
+    /// Tende l'arco a carica piena e scocca, come il client vero: il tasto
+    /// tenuto per due secondi e poi lasciato.
+    public void Scocca()
+    {
+        uint seq = 5000;
+        var fine = DateTime.UtcNow.AddSeconds(2);
+        while (DateTime.UtcNow < fine)
+        {
+            Manda(NetMsgType.Input, new InputMsg { Seq = ++seq, Buttons = 2u }, DeliveryMethod.Unreliable);
+            Attendi(() => false, 0.033);
+        }
+        for (int i = 0; i < 4; i++)
+        {
+            Manda(NetMsgType.Input, new InputMsg { Seq = ++seq, Buttons = 4u }, DeliveryMethod.Unreliable);
+            Attendi(() => false, 0.033);
+        }
+        Manda(NetMsgType.Input, new InputMsg { Seq = ++seq }, DeliveryMethod.Unreliable);
+    }
+
     void Manda<T>(NetMsgType tipo, T carico, DeliveryMethod come = DeliveryMethod.ReliableOrdered)
     {
         if (_peer == null) return;
@@ -14127,6 +14146,260 @@ static class Regole
         }
 
         if (ok) Console.WriteLine("  OK: tetto 18, ogni Precursore contato una volta sola, e al tetto non c'e' posto");
+        return ok;
+    }
+
+    // ---- i Radicati (A9d) ------------------------------------------------------
+    //
+    // Le guardie dei cristalli. Le altre prove girano senza ("radicati via",
+    // all'inizio di Program): qui tornano, e alla fine se ne vanno di nuovo.
+
+    public static bool TogliRadicati(string token, string host, int port)
+    {
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta() || s.ChiediAdmin("radicati via", "radicati: ") != "via")
+        { Console.WriteLine("  FALLITA: i Radicati non si sono tolti prima delle altre prove"); return false; }
+        return true;
+    }
+
+    /// La vena presidiata piu' vicina a (0, 0), la stessa a ogni avvio.
+    static bool VenaDiPersistenza(Sonda s, out ulong id)
+    {
+        s.Admin("tp 0 0");
+        s.Attendi(() => Dist(s.X, s.Z, 0f, 0f) < 1f, 8);
+        return LeggiVena(s.ChiediAdmin("radicati trova 3 sentinella tutti", "presidio: "), out id, out _, out _);
+    }
+
+    public static bool RadicatiPrepara(string token, string host, int port)
+    {
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+        s.Admin("radicati torna");
+        if (!VenaDiPersistenza(s, out ulong id)) { Console.WriteLine("  FALLITA: nessuna vena presidiata"); return false; }
+        s.Admin("radicati matura");
+        s.Attendi(() => false, 2);
+        s.Admin($"radicati uccidi {id}");
+        s.Admin("tp 30 30");
+        s.Attendi(() => false, 7);   // un salvataggio passa (ogni 5 secondi)
+        var st = s.ChiediAdmin($"radicati posto {id}", "posto: ");
+        Console.WriteLine($"  radicati prima del riavvio: {st}");
+        return st != null && Campo(st, "vivi") == 0;
+    }
+
+    public static bool RadicatiVerifica(string token, string host, int port)
+    {
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+        if (!VenaDiPersistenza(s, out ulong id)) { Console.WriteLine("  FALLITA: nessuna vena presidiata dopo il riavvio"); return false; }
+        var st = s.ChiediAdmin($"radicati posto {id}", "posto: ");
+        Console.WriteLine($"  radicati dopo il riavvio: {st}");
+        s.Admin("tp 30 30");
+        s.Attendi(() => false, 1);
+        int fra = Campo(st, "fra");
+        if (Campo(st, "vivi") != 0 || fra < 500 || fra > 600)
+        { Console.WriteLine("  FALLITA: chi era caduto doveva restare caduto, col tempo che gli mancava"); return false; }
+        return true;
+    }
+
+    /// Il numero dopo "nome " in una risposta tipo "tipo 107, vivi 3, ...".
+    static int Campo(string riga, string nome)
+    {
+        var pezzo = riga?.Split(", ").FirstOrDefault(p => p.StartsWith(nome + " "));
+        return pezzo != null && int.TryParse(pezzo.Substring(nome.Length + 1), out int n) ? n : -1;
+    }
+
+    public static bool IRadicati(string token, string host, int port)
+    {
+        Console.WriteLine("--- radicati: guardano le vene, si muovono solo se ci si avvicina o li si colpisce, tornano dopo dieci minuti");
+
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+        void Pausa(double secondi) => s.Attendi(() => false, secondi);
+        void Vai(float x, float z)
+        {
+            s.Admin($"tp {x.ToString(Inv)} {z.ToString(Inv)}");
+            s.Attendi(() => Dist(s.X, s.Z, x, z) < 1f, 8);
+        }
+        int Epici() { lock (s.Zaino) return s.Zaino.TryGetValue((ItemType.Crystal, (byte)3), out int n) ? n : 0; }
+        void Segno(bool messo) => s.ChiediAdmin(messo ? "segnoprova si" : "segnoprova no", "segno di prova: ");
+
+        try
+        {
+            s.Admin("radicati torna");
+            s.Admin("setvitality 1");
+            s.Admin("radicati matura");
+            s.Admin("clearinv");
+            s.Admin("sethp 1000");
+            Segno(true);
+            Pausa(2);
+            var conto = s.ChiediAdmin("radicati", "radicati: ");
+            Console.WriteLine($"  {conto}");
+            if (conto != "guardie 72/72, sentinelle 27/27, capi 0, spenti no")
+                Male("attese 72 guardie e 27 sentinelle, tutte in piedi");
+
+            Vai(0f, 0f);
+            if (!LeggiVena(s.ChiediAdmin("radicati trova 3 sentinella", "presidio: "), out ulong vena, out float vx, out float vz))
+            { Male("nessuna vena Epica presidiata"); return false; }
+            string Posto() => s.ChiediAdmin($"radicati posto {vena}", "posto: ");
+
+            var st = Posto();
+            Console.WriteLine($"  vena Epica {vena}: {st}");
+            if (Campo(st, "tipo") != (int)EntityType.RootSentinel || Campo(st, "vivi") != 3 ||
+                Campo(st, "piena") != 160 || Campo(st, "danno") != 18 || Campo(st, "caccia") != 0)
+                Male("su una vena Epica attese tre sentinelle da 160 di vita e 18 di danno, tranquille");
+
+            Vai(vx, vz);
+            ulong primo = (ulong)Campo(st, "primo");
+            if (!s.Attendi(() => s.Visto(primo) != null, 6)) Male("la sentinella non si vede");
+            else if (s.Visto(primo) is var v && (v.Type != EntityType.RootSentinel || (int)v.Extra1 != 160 || (int)v.Extra3 != 3))
+                Male($"la sentinella arriva come {v.Type}, vita piena {v.Extra1}, grado {v.Extra3}");
+
+            // Col presidio in piedi la vena Epica non si scava.
+            int prima = Epici();
+            s.Raccogli(vena);
+            Pausa(1.5);
+            var stato = s.ChiediAdmin($"vene stato {vena}", "stato vena: ");
+            bool detto;
+            lock (s.Chat) detto = s.Chat.Any(t => t.Contains("presidiata"));
+            Console.WriteLine($"  scavare col presidio in piedi: {Epici() - prima} cristalli, vena '{stato}', avviso {(detto ? "si" : "no")}");
+            if (Epici() != prima || stato == null || !stato.StartsWith("piena si") || !detto)
+                Male("la vena presidiata non si doveva scavare, e lo si doveva dire");
+
+            // Chi si avvicina li fa muovere; chi se ne va oltre il guinzaglio, no.
+            Segno(false);
+            Vai(vx + 5f, vz);
+            bool caccia = s.Attendi(() => Campo(Posto(), "caccia") > 0, 4);
+            float vita = s.Stato(s.Id).Vita;
+            bool colpita = s.Attendi(() => s.Stato(s.Id).Vita < vita, 6);
+            Console.WriteLine($"  a 5 m dalla vena: caccia {(caccia ? "si" : "no")}, colpi presi {(colpita ? "si" : "no")}");
+            if (!caccia || !colpita) Male("a 5 m dalla vena il presidio doveva attaccare");
+            Vai(vx + 45f, vz);
+            Pausa(2);
+            st = Posto();
+            Console.WriteLine($"  a 45 m: {st}");
+            if (Campo(st, "caccia") != 0) Male("oltre il guinzaglio il presidio doveva lasciar perdere");
+            Segno(true);
+            // Tre sentinelle possono averla mandata a terra.
+            s.Admin("aterra rialza");
+            s.Admin("sethp 1000");
+
+            // Uccidendone una a colpi: torna fra dieci minuti.
+            s.Admin("give StoneSword 1");
+            s.Attendi(() => s.Istanze.Values.Any(i => i.Tipo == ItemType.StoneSword), 5);
+            s.Dotazione(ItemType.StoneSword, ItemType.None, SideItemType.None);
+            s.Posizione(0);
+            // Da lontano la sonda avrebbe di loro un posto vecchio: si torna
+            // alla vena (col segno non la guardano) e si aspetta che rientrino.
+            Vai(vx, vz);
+            Pausa(6);
+            primo = (ulong)Campo(Posto(), "primo");
+            if (!s.Attendi(() => s.Visto(primo) != null, 6)) Male("la sentinella da colpire non si vede");
+            else
+            {
+                var g = s.Visto(primo);
+                Vai(g.X, g.Z);
+                // Una presa sola: ripartendo, gli input avrebbero numeri gia visti.
+                s.Colpisci(5);
+                st = Posto();
+                Console.WriteLine($"  dopo i colpi di spada: {st}");
+                if (Campo(st, "vivi") != 2 || Campo(st, "caduti") != 1 || Campo(st, "fra") < 590 || Campo(st, "fra") > 600)
+                    Male("attese due in piedi e una caduta, di ritorno fra dieci minuti");
+            }
+
+            // Abbattuto il presidio la vena si scava.
+            s.Admin($"radicati uccidi {vena}");
+            Vai(vx, vz);
+            Pausa(1);
+            s.Raccogli(vena);
+            bool preso = s.Attendi(() => Epici() > prima, 4);
+            Console.WriteLine($"  abbattuto il presidio, la vena da' il cristallo: {(preso ? "si" : "no")}");
+            if (!preso) Male("senza presidio la vena Epica si doveva scavare");
+
+            // Forza e numero secondo la terra; in carestia ci sono, ma di meno.
+            void Terra(string quanta, int vivi, int piena, int danno)
+            {
+                s.Admin($"setvitality {quanta}");
+                Pausa(1.5);
+                s.Admin($"radicati uccidi {vena}");
+                s.Admin("radicati matura");
+                Pausa(1.5);
+                st = Posto();
+                Console.WriteLine($"  terra a {quanta}: {st}");
+                if (Campo(st, "vivi") != vivi || Campo(st, "piena") != piena || Campo(st, "danno") != danno)
+                    Male($"con la terra a {quanta} attese {vivi} sentinelle da {piena} di vita e {danno} di danno");
+            }
+            Vai(vx + 45f, vz);
+            Terra("0.6", 3, 128, 14);
+            Terra("0.4", 2, 112, 13);
+            Terra("0.02", 2, 82, 9);
+            Terra("1", 3, 160, 18);
+
+            // Sulle isole intermedie le Rare hanno due guardie leggere.
+            if (!LeggiVena(s.ChiediAdmin("radicati trova 2 guardia", "presidio: "), out ulong rara, out _, out _))
+                Male("nessuna vena Rara con le guardie");
+            else
+            {
+                var leggere = s.ChiediAdmin($"radicati posto {rara}", "posto: ");
+                Console.WriteLine($"  vena Rara {rara}: {leggere}");
+                if (Campo(leggere, "tipo") != (int)EntityType.RootGuard || Campo(leggere, "vivi") != 2 ||
+                    Campo(leggere, "piena") != 80 || Campo(leggere, "danno") != 10)
+                    Male("attese due guardie da 80 di vita e 10 di danno");
+            }
+
+            // Non aggressivi da lontano, ma se colpiti vengono: col capo, che
+            // nasce dove lo si chiama, e una freccia da 13 m.
+            s.Admin("clearinv");
+            Vai(380f, -300f);
+            var nato = s.ChiediAdmin("radicati capo", "radicato: ");
+            Console.WriteLine($"  {nato}");
+            ulong capo = ulong.TryParse(nato?.Split(", ")[0].Split(' ').Last(), out var c) ? c : 0;
+            if (capo == 0 || nato == null || !nato.EndsWith("vita 400, danno 25")) Male("il capo non e' nato com'era atteso");
+            else
+            {
+                s.Admin("give Bow 1");
+                s.Admin("give Arrow 3");
+                s.Attendi(() => s.Istanze.Values.Any(i => i.Tipo == ItemType.Bow) && s.Quanti(ItemType.Arrow) >= 3, 5);
+                s.Dotazione(ItemType.Bow, ItemType.None, SideItemType.None);
+                s.Posizione(0);
+                Vai(393f, -300f);
+                Segno(false);
+                if (!s.Attendi(() => s.Visto(capo) != null, 6)) Male("il capo non si vede");
+                else
+                {
+                    float x0 = s.Visto(capo).X;
+                    Pausa(2);
+                    float x1 = s.Visto(capo).X;
+                    if (MathF.Abs(x1 - x0) > 0.5f) Male($"a 13 m il capo non si doveva muovere (da {x0:F1} a {x1:F1})");
+                    s.Scocca();
+                    bool viene = s.Attendi(() => s.Visto(capo) is { } e && e.X > x1 + 3f, 5);
+                    var dopo = s.Visto(capo);
+                    Console.WriteLine($"  colpito da 13 m: vita {dopo?.Extra0}, viene {(viene ? "si" : "no")}");
+                    if (!viene || dopo == null || dopo.Extra0 >= 400f) Male("colpito, doveva perdere vita e venire addosso");
+                }
+            }
+        }
+        finally
+        {
+            Segno(true);
+            s.Admin("setvitality 1");
+            s.Admin("vene matura");
+            s.Admin("radicati matura");
+            s.Admin("aterra rialza");
+            s.Admin("sethp 1000");
+            // La dotazione resta al personaggio: con l'arco ancora in mano i pugni
+            // delle prove di dopo non partirebbero.
+            s.Dotazione(ItemType.None, ItemType.None, SideItemType.None);
+            s.Admin("clearinv");
+            s.Admin("tp 30 30");
+            Pausa(2);
+            s.Admin("radicati via");
+            Pausa(0.5);
+        }
+
+        if (ok) Console.WriteLine("  OK: le vene Rare ed Epiche hanno il loro presidio, che si difende, torna dopo dieci minuti e cala con la terra");
         return ok;
     }
 
