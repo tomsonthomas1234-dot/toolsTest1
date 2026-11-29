@@ -124,6 +124,7 @@ if (modoRegole)
     // e dopo il riavvio per ultima, cosi' non si mette in mezzo.
     if (metaPersistenza == "prepara")
         return Regole.RadicatiPrepara(tokens[1], host, port)
+             & Regole.VillaggiPrepara(tokens[1], host, port)
              & Regole.AffioramentoPrepara(tokens[1], host, port)
              & Regole.ModerazionePrepara(tokens[0], host, port)
              & Regole.OrdaPrepara(tokens[3], host, port)
@@ -137,6 +138,7 @@ if (modoRegole)
              & Regole.ATerraVerifica(tokens[1], host, port)
              & Regole.OrdaVerifica(tokens[3], host, port)
              & Regole.RadicatiVerifica(tokens[1], host, port)
+             & Regole.VillaggiVerifica(tokens[1], host, port)
              & Regole.AffioramentoVerifica(tokens[1], host, port)
              & Regole.ResocontoVerifica(tokens[4], host, port)
              & Regole.ModerazioneVerifica(tokens[0], TokenBersaglio, host, port) ? 0 : 1;
@@ -171,6 +173,7 @@ if (modoRegole)
         // Prima di ogni era rigogliosa: le vene si contano com'e' nato il mondo.
         ("vene di cristallo",       () => Regole.VeneDiCristallo(tokens[1], host, port)),
         ("radicati",                () => Regole.IRadicati(tokens[1], host, port)),
+        ("villaggi",                () => Regole.IVillaggi(tokens[1], tokens[0], host, port)),
         // Presto: per provare la soglia il mondo non deve essere gia' pieno di
         // Precursori lasciati dalle prove di dopo.
         ("tetto dei precursori",    () => Regole.TettoDeiPrecursori(tokens[1], tokens[0], host, port)),
@@ -260,6 +263,8 @@ if (modoRegole)
     // E senza l'Affioramento (A9f), che l'orologio spinto avanti farebbe spuntare.
     int falliti = Regole.TogliRadicati(tokens[1], host, port) ? 0 : 1;
     if (!Regole.SpegniAffioramento(tokens[1], host, port)) falliti++;
+    // E senza gli abitanti dei villaggi (A9h).
+    if (!Regole.TogliVillaggi(tokens[1], host, port)) falliti++;
     foreach (var (nome, esegui) in prove)
     {
         Console.WriteLine();

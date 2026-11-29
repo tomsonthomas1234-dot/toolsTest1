@@ -46,6 +46,7 @@ sealed class Sonda : IDisposable
     public RitualResultMsg UltimoRituale;
     public SanctuaryStateMsg UltimoSantuario;
     public OutcropStateMsg UltimoAffioramento;   // A9f
+    public volatile VillageTalkMsg UltimaParola;   // A9h
 
     /// Lo stato dell'Affioramento secondo il server (comando admin
     /// "affioramento", piu' eventuali argomenti).
@@ -494,6 +495,11 @@ sealed class Sonda : IDisposable
                     case NetMsgType.OutcropState:
                         UltimoAffioramento = MessagePack.MessagePackSerializer
                                                  .Deserialize<OutcropStateMsg>(env.Payload);
+                        break;
+
+                    case NetMsgType.VillageTalk:
+                        UltimaParola = MessagePack.MessagePackSerializer
+                                           .Deserialize<VillageTalkMsg>(env.Payload);
                         break;
 
                     case NetMsgType.Chat:
@@ -14903,6 +14909,295 @@ static class Regole
 
         if (ok) Console.WriteLine("  OK: le vene Rare ed Epiche hanno il loro presidio, che si difende, torna dopo dieci minuti e cala con la terra");
         return ok;
+    }
+
+    // ---- i villaggi dei Radicati (A9h) -----------------------------------------
+    //
+    // Le altre prove girano senza abitanti ("villaggi via", all'inizio di
+    // Program): qui tornano, e alla fine se ne vanno di nuovo.
+
+    public static bool TogliVillaggi(string token, string host, int port)
+    {
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta() || s.ChiediAdmin("villaggi via", "villaggi: ") != "via")
+        { Console.WriteLine("  FALLITA: i villaggi non si sono tolti prima delle altre prove"); return false; }
+        return true;
+    }
+
+    /// Il villaggio di quel grado piu' vicino al centro del mondo.
+    static bool TrovaVillaggio(Sonda s, int grado, out int n, out float x, out float z, out ulong vecchio)
+    {
+        n = -1; x = z = 0f; vecchio = 0;
+        s.Admin("tp 0 0");
+        s.Attendi(() => Dist(s.X, s.Z, 0f, 0f) < 1f, 8);
+        var p = s.ChiediAdmin($"villaggi trova {grado}", "villaggio: ")?.Split(", ");
+        return p is { Length: 4 } &&
+               int.TryParse(p[0].Substring(2), out n) &&
+               float.TryParse(p[1].Substring(2), System.Globalization.NumberStyles.Float, Inv, out x) &&
+               float.TryParse(p[2].Substring(2), System.Globalization.NumberStyles.Float, Inv, out z) &&
+               ulong.TryParse(p[3].Substring("vecchio ".Length), out vecchio);
+    }
+
+    /// Un comando al vecchio: se il server lo accetta, e cosa risponde.
+    static (bool Ok, VillageTalkMsg Parola) Parla(Sonda s, ulong vecchio, VillageAction cosa)
+    {
+        s.UltimaParola = null;
+        s.Comando(130, CommandType.Village, MessagePack.MessagePackSerializer.Serialize(
+            new VillageCommand { ElderId = vecchio, Action = cosa }));
+        if (!s.Attendi(() => s.Esito(130) != null, 5)) return (false, null);
+        bool ok = s.Esito(130).Success;
+        if (ok) s.Attendi(() => s.UltimaParola != null, 3);
+        else s.Attendi(() => false, 0.3);
+        return (ok, s.UltimaParola);
+    }
+
+    static string RigaParola((bool Ok, VillageTalkMsg Parola) r) =>
+        (r.Ok ? "accettato" : "rifiutato") + (r.Parola == null ? ", nessuna risposta" : $", {r.Parola.State}");
+
+    static string FileVillaggi =>
+        System.IO.Path.Combine(System.IO.Path.GetTempPath(), "precursori-prova-villaggi.txt");
+
+    public static bool IVillaggi(string tokenA, string tokenB, string host, int port)
+    {
+        Console.WriteLine("--- villaggi: pacifici finche' non li colpisci, il vecchio offre al buio, ostili alla fazione di chi attacca");
+
+        using var a = new Sonda(tokenA, host, port);
+        using var b = new Sonda(tokenB, host, port);
+        if (!a.AttendiPronta() || !b.AttendiPronta()) { Console.WriteLine("  FALLITA: le sonde non sono entrate in gioco"); return false; }
+
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+        void Pausa(double secondi) { a.Attendi(() => false, secondi); b.Attendi(() => false, 0.1); }
+        void Vai(Sonda s, float px, float pz)
+        {
+            s.Admin($"tp {px.ToString(Inv)} {pz.ToString(Inv)}");
+            s.Attendi(() => Dist(s.X, s.Z, px, pz) < 1f, 8);
+        }
+        void Segno(Sonda s, bool messo) => s.ChiediAdmin(messo ? "segnoprova si" : "segnoprova no", "segno di prova: ");
+
+        try
+        {
+            a.Admin("villaggi torna");
+            a.Admin("villaggi azzera");
+            a.Admin("setvitality 1");
+            a.Admin("setfaction 1");
+            b.Admin("setfaction 2");
+            a.Admin("clearinv");
+            a.Admin("sethp 1000");
+            Segno(a, true);
+            Segno(b, true);
+            Pausa(1.5);
+
+            var conto = a.ChiediAdmin("villaggi", "villaggi: ");
+            Console.WriteLine($"  {conto}");
+            if (conto != "17, comuni 4, rari 12, epici 1, in piedi 68, ostili 0, spenti no")
+                Male("attesi 17 villaggi (4 Comuni, 12 Rari, 1 Epico) con 68 abitanti in piedi");
+
+            if (!TrovaVillaggio(a, 1, out int n, out float x, out float z, out ulong vecchio))
+            { Male("nessun villaggio Comune"); return false; }
+            string Stato(Sonda s) => s.ChiediAdmin($"villaggi stato {n}", "stato villaggio: ");
+
+            // Da lontano non si parla.
+            Vai(a, x + 6f, z);
+            Pausa(1);
+            var r = Parla(a, vecchio, VillageAction.Talk);
+            Console.WriteLine($"  parlare da 6 m: {RigaParola(r)}");
+            if (r.Ok) Male("da 6 m non si doveva poter parlare");
+
+            // Pacifici anche con chi gli sta in mezzo.
+            Vai(a, x + 1.5f, z);
+            Segno(a, false);
+            Pausa(0.5);
+            float vita = a.Stato(a.Id).Vita;
+            Pausa(3);
+            var st = Stato(a);
+            Console.WriteLine($"  villaggio {n} (Comune), in mezzo a loro: {st}; vita {vita} -> {a.Stato(a.Id).Vita}");
+            if (Campo(st, "vivi") != 4 || Campo(st, "ostili") != 0 || Campo(st, "caccia") != 0 ||
+                Campo(st, "piena") != 80 || Campo(st, "danno") != 10 || a.Stato(a.Id).Vita < vita)
+                Male("attesi quattro abitanti da 80 di vita e 10 di danno, pacifici");
+            Segno(a, true);
+            if (!a.Attendi(() => a.Visto(vecchio) != null, 6)) Male("il vecchio non si vede");
+            else
+            {
+                var v = a.Visto(vecchio);
+                if (v.Type != EntityType.RootElder || (int)v.Extra1 != 80 || (int)v.Extra3 != n)
+                    Male($"il vecchio arriva come {v.Type}, vita piena {v.Extra1}, villaggio {v.Extra3}");
+            }
+
+            // Accettare senza avergli parlato non vale; parlando si sblocca.
+            r = Parla(a, vecchio, VillageAction.Accept);
+            Console.WriteLine($"  accettare senza aver parlato: {RigaParola(r)}");
+            if (r.Ok) Male("non si doveva poter accettare senza aver parlato");
+            r = Parla(a, vecchio, VillageAction.Talk);
+            Console.WriteLine($"  parlare: {RigaParola(r)}: {r.Parola?.Text}");
+            if (!r.Ok || r.Parola?.State != VillageDialog.Offer) Male("parlando il vecchio doveva offrire");
+            else if (r.Parola.Text.Contains("cristallo", StringComparison.OrdinalIgnoreCase))
+                Male("si accetta al buio: il vecchio non deve nominare il cristallo");
+            r = Parla(a, vecchio, VillageAction.Accept);
+            var r2 = Parla(a, vecchio, VillageAction.Talk);
+            var r3 = Parla(a, vecchio, VillageAction.Decline);
+            Console.WriteLine($"  accettare: {RigaParola(r)}; riparlare: {RigaParola(r2)}; poi rifiutare: {RigaParola(r3)}");
+            if (r.Parola?.State != VillageDialog.Accepted || r2.Parola?.State != VillageDialog.Accepted || r3.Ok)
+                Male("accettata, la quest doveva restare accettata e non potersi rifiutare");
+
+            // Chi rifiuta la perde. Vale per lui solo.
+            Vai(b, x - 1.5f, z);
+            Pausa(1);
+            Parla(b, vecchio, VillageAction.Talk);
+            r = Parla(b, vecchio, VillageAction.Decline);
+            r2 = Parla(b, vecchio, VillageAction.Talk);
+            r3 = Parla(b, vecchio, VillageAction.Accept);
+            Console.WriteLine($"  B rifiuta: {RigaParola(r)}; riparla: {RigaParola(r2)}; prova ad accettare: {RigaParola(r3)}");
+            if (r.Parola?.State != VillageDialog.Declined || r2.Parola?.State != VillageDialog.Declined || r3.Ok)
+                Male("chi rifiuta la quest doveva perderla");
+
+            // Un colpo solo: tutto il villaggio ostile alla fazione di A.
+            a.Admin("give StoneSword 1");
+            a.Attendi(() => a.Istanze.Values.Any(i => i.Tipo == ItemType.StoneSword), 5);
+            a.Dotazione(ItemType.StoneSword, ItemType.None, SideItemType.None);
+            a.Posizione(0);
+            Vai(a, x + 1f, z);
+            Pausa(1);
+            a.Colpisci(0.4);
+            Pausa(0.5);
+            st = Stato(a);
+            Console.WriteLine($"  dopo un colpo di A (fazione 1): {st}");
+            if (Campo(st, "ostili") != 2 || !st.EndsWith("risposta nessuna"))
+                Male("il villaggio doveva diventare ostile alla fazione 1, e la quest di A andare persa");
+            r = Parla(a, vecchio, VillageAction.Talk);
+            r2 = Parla(b, vecchio, VillageAction.Talk);
+            Console.WriteLine($"  col villaggio ostile: A {RigaParola(r)}; B {RigaParola(r2)}");
+            if (r.Ok || r2.Parola?.State != VillageDialog.Declined)
+                Male("A non doveva piu' poter parlare, B (altra fazione) si'");
+
+            // Gli si avventano contro, e B la lasciano stare.
+            Segno(a, false);
+            Segno(b, false);
+            vita = a.Stato(a.Id).Vita;
+            float vitaB = b.Stato(b.Id).Vita;
+            bool presa = a.Attendi(() => a.Stato(a.Id).Vita < vita, 6);
+            b.Attendi(() => false, 1);
+            st = Stato(a);
+            Console.WriteLine($"  A {(presa ? "e' colpita" : "non e' colpita")}, B {vitaB} -> {b.Stato(b.Id).Vita}; {st}");
+            if (!presa || Campo(st, "caccia") == 0 || b.Stato(b.Id).Vita < vitaB)
+                Male("il villaggio ostile doveva attaccare A e non B");
+            Segno(b, true);
+
+            // Oltre il guinzaglio lascia perdere.
+            Vai(a, x + 45f, z);
+            Pausa(2);
+            st = Stato(a);
+            Console.WriteLine($"  a 45 m: {st}");
+            if (Campo(st, "caccia") != 0) Male("oltre il guinzaglio dovevano lasciar perdere");
+            Segno(a, true);
+            a.Admin("aterra rialza");
+            a.Admin("sethp 1000");
+
+            // Abbattuti in parte: resta ostile. Tutti: tornano dopo dieci minuti
+            // e il villaggio ricomincia.
+            a.ChiediAdmin($"villaggi uccidi {n} 3", "villaggi: ");
+            a.Admin("villaggi matura");
+            Pausa(1.5);
+            st = Stato(a);
+            Console.WriteLine($"  abbattuti tre e tornati: {st}");
+            if (Campo(st, "vivi") != 4 || Campo(st, "ostili") != 2)
+                Male("con uno sempre in piedi il villaggio doveva restare ostile");
+            a.ChiediAdmin($"villaggi uccidi {n}", "villaggi: ");
+            Pausa(0.5);
+            st = Stato(a);
+            Console.WriteLine($"  abbattuti tutti: {st}");
+            if (Campo(st, "vivi") != 0 || Campo(st, "annientato") != 1 || Campo(st, "fra") < 590 || Campo(st, "fra") > 600)
+                Male("attesi tutti caduti, di ritorno fra dieci minuti");
+            a.Admin("villaggi matura");
+            Pausa(1.5);
+            st = Stato(a);
+            Console.WriteLine($"  tornati: {st}");
+            if (Campo(st, "vivi") != 4 || Campo(st, "ostili") != 0 || Campo(st, "annientato") != 0)
+                Male("tornati, il villaggio non doveva piu' essere ostile");
+            Vai(a, x + 1.5f, z);
+            Vai(b, x - 1.5f, z);
+            Pausa(1);
+            r = Parla(a, vecchio, VillageAction.Talk);
+            r2 = Parla(b, vecchio, VillageAction.Talk);
+            Console.WriteLine($"  il vecchio tornato: A {RigaParola(r)}; B {RigaParola(r2)}");
+            if (r.Parola?.State != VillageDialog.Offer || r2.Parola?.State != VillageDialog.Offer)
+                Male("dopo il ritorno il vecchio doveva offrire di nuovo a tutti");
+
+            // Piu' forti al centro.
+            if (!TrovaVillaggio(a, 3, out int centro, out float cx, out float cz, out _)) Male("nessun villaggio Epico");
+            else
+            {
+                st = a.ChiediAdmin($"villaggi stato {centro}", "stato villaggio: ");
+                Console.WriteLine($"  villaggio {centro} (Epico) in {cx:F0}, {cz:F0}: {st}");
+                if (Campo(st, "piena") != 160 || Campo(st, "danno") != 18 || Math.Abs(cx) > 96 || Math.Abs(cz) > 96)
+                    Male("al centro attesi abitanti da 160 di vita e 18 di danno, sull'isola centrale");
+            }
+        }
+        finally
+        {
+            Segno(a, true);
+            Segno(b, true);
+            a.Admin("aterra rialza");
+            a.Admin("sethp 1000");
+            a.Dotazione(ItemType.None, ItemType.None, SideItemType.None);
+            a.Admin("clearinv");
+            a.Admin("tp 30 30");
+            b.Admin("tp 32 30");
+            a.Admin("villaggi azzera");
+            Pausa(2);
+            a.Admin("villaggi via");
+            Pausa(0.5);
+        }
+
+        if (ok) Console.WriteLine("  OK: 17 villaggi pacifici, quest al buio da accettare o perdere, ostili alla fazione di chi attacca fino al loro ritorno");
+        return ok;
+    }
+
+    /// Prima del riavvio: una quest accettata in un villaggio Comune e un
+    /// villaggio Raro annientato.
+    public static bool VillaggiPrepara(string token, string host, int port)
+    {
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+        s.Admin("villaggi torna");
+        s.Admin("villaggi azzera");
+        s.Admin("setfaction 1");
+        if (!TrovaVillaggio(s, 1, out int n, out float x, out float z, out ulong vecchio) ||
+            !TrovaVillaggio(s, 2, out int raro, out float rx, out float rz, out _))
+        { Console.WriteLine("  FALLITA: villaggi non trovati"); return false; }
+        s.Admin($"tp {(x + 1.5f).ToString(Inv)} {z.ToString(Inv)}");
+        s.Attendi(() => Dist(s.X, s.Z, x + 1.5f, z) < 1f, 8);
+        s.Attendi(() => false, 1);
+        Parla(s, vecchio, VillageAction.Talk);
+        var r = Parla(s, vecchio, VillageAction.Accept);
+        s.ChiediAdmin($"villaggi uccidi {raro}", "villaggi: ");
+        s.Admin("tp 30 30");
+        s.Attendi(() => false, 7);   // un salvataggio passa (ogni 5 secondi)
+        System.IO.File.WriteAllText(FileVillaggi, string.Create(Inv, $"{n};{x:F2};{z:F2};{raro};{rx:F2};{rz:F2}"));
+        Console.WriteLine($"  villaggi prima del riavvio: quest {RigaParola(r)} al villaggio {n}, annientato il {raro}");
+        return r.Parola?.State == VillageDialog.Accepted;
+    }
+
+    public static bool VillaggiVerifica(string token, string host, int port)
+    {
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+        if (!TrovaVillaggio(s, 1, out int n, out float x, out float z, out _) ||
+            !TrovaVillaggio(s, 2, out int raro, out float rx, out float rz, out _))
+        { Console.WriteLine("  FALLITA: villaggi non trovati dopo il riavvio"); return false; }
+        var posti = string.Create(Inv, $"{n};{x:F2};{z:F2};{raro};{rx:F2};{rz:F2}");
+        var prima = System.IO.File.ReadAllText(FileVillaggi);
+        var mio = s.ChiediAdmin($"villaggi stato {n}", "stato villaggio: ");
+        var suo = s.ChiediAdmin($"villaggi stato {raro}", "stato villaggio: ");
+        Console.WriteLine($"  villaggi dopo il riavvio: posti {posti} (prima {prima}); {mio}; {suo}");
+        s.Admin("villaggi azzera");
+        s.Admin("tp 30 30");
+        s.Attendi(() => false, 1);
+        if (posti != prima || mio == null || !mio.EndsWith("risposta accettata") ||
+            Campo(suo, "vivi") != 0 || Campo(suo, "annientato") != 1 || Campo(suo, "ostili") != 2 ||
+            Campo(suo, "fra") < 500 || Campo(suo, "fra") > 600)
+        { Console.WriteLine("  FALLITA: posti, risposta e villaggio annientato dovevano restare com'erano"); return false; }
+        return true;
     }
 
     // ---- l'Affioramento (A9f) --------------------------------------------------
