@@ -7612,6 +7612,191 @@ static class Regole
         return ok;
     }
 
+    // ---- il Dono e i cristalli a terra superano il riavvio (P9) ------------------
+    //
+    // Un Dono di Torak lasciato a terra spariva al riavvio ma nel registro
+    // restava di qualcuno: nessuno poteva piu averlo. Prima di spegnere A butta
+    // un Dono, B lo raccoglie (un passaggio di mano) e lo ributta; A lascia due
+    // mucchi di cristalli. Dopo, devono esserci ancora, uno solo per ciascuno,
+    // e raccogliendoli torna lo stesso esemplare.
+
+    static readonly string LasciatoATerra =
+        Path.Combine(Path.GetTempPath(), "precursori-a-terra.txt");
+
+    static bool VaiA(Sonda s, float x, float z)
+    {
+        s.Admin($"tp {x.ToString(Inv)} {z.ToString(Inv)}");
+        return s.Attendi(() => Dist(s.X, s.Z, x, z) < 1f, 8);
+    }
+
+    static void SvuotaTutto(Sonda s)
+    {
+        foreach (var slot in new[] { EquipSlot.Head, EquipSlot.Body, EquipSlot.Legs })
+        { s.Togli(slot); s.Attendi(() => s.Esito(113) != null, 3); }
+        s.Admin("clearinv");
+        s.Attendi(() => { lock (s.Zaino) return s.Istanze.Count == 0; }, 5);
+    }
+
+    /// "a terra 100123 -326.0 -330.0" -> (100123, -326, -330); id 0 se non e cosi'.
+    static (ulong Id, float X, float Z) PostoLasciato(string risposta, string testa)
+    {
+        var p = risposta != null && risposta.StartsWith(testa) ? risposta[testa.Length..].Split(' ') : null;
+        return p is { Length: 3 } && ulong.TryParse(p[0], out var id)
+            ? (id, float.Parse(p[1], Inv), float.Parse(p[2], Inv)) : (0UL, 0f, 0f);
+    }
+
+    /// Le voci "a terra" e "doni" del conto dei Precursori.
+    static string ContoATerra(Sonda s)
+    {
+        var r = s.ChiediAdmin("precursori", "precursori: ");
+        return r == null ? "?" : string.Join(", ", r.Split(", ")
+            .Where(v => v.StartsWith("a terra ") || v.StartsWith("doni ")));
+    }
+
+    public static bool ATerraPrepara(string tokenA, string tokenB, string host, int port)
+    {
+        File.Delete(LasciatoATerra);
+        using var a = new Sonda(tokenA, host, port);
+        using var b = new Sonda(tokenB, host, port);
+        if (!a.AttendiPronta() || !b.AttendiPronta())
+        { Console.WriteLine("  FALLITA: le sonde della roba a terra non sono entrate in gioco"); return false; }
+
+        SvuotaTutto(a);
+        SvuotaTutto(b);
+        a.Admin("contacristalli azzera");
+        VaiA(b, -330f, -300f);
+        VaiA(a, -330f, -330f);
+
+        var dato = a.ChiediAdmin("unico dai", "unico: ");
+        if (dato == null || !uint.TryParse(dato.Split(' ')[0], out uint dono))
+        { Console.WriteLine($"  FALLITA: nessun Dono libero ({dato ?? "nessuna risposta"})"); return false; }
+        a.Attendi(() => { lock (a.Zaino) return a.Istanze.Count == 1; }, 5);
+        ulong esemplare;
+        byte grado;
+        lock (a.Zaino)
+        {
+            esemplare = a.Istanze.Keys.FirstOrDefault();
+            grado = a.GradiIstanze.GetValueOrDefault(esemplare);
+        }
+
+        var primo = PostoLasciato(a.ChiediAdmin("unico butta", "unico: "), "a terra ");
+        VaiA(b, primo.X, primo.Z);
+        if (primo.Id == 0 || !b.Attendi(() => { lock (b.Zaino) return b.Istanze.ContainsKey(esemplare); }, 6))
+        { Console.WriteLine("  FALLITA: B non ha raccolto il Dono buttato da A"); return false; }
+        var posto = PostoLasciato(b.ChiediAdmin("unico butta", "unico: "), "a terra ");
+
+        VaiA(a, -300f, -330f);
+        var precursori = PostoLasciato(a.ChiediAdmin("contacristalli lascia Precursor 2", "cristalli lasciati: "), "");
+        VaiA(a, -270f, -330f);
+        var rari = PostoLasciato(a.ChiediAdmin("contacristalli lascia Rare 3", "cristalli lasciati: "), "");
+        VaiA(a, -330f, -270f);
+
+        string stato = a.ChiediAdmin($"unico stato {dono}", "unico: ");
+        string conto = ContoATerra(a);
+        int mucchi = a.ContaCristalli();
+        if (posto.Id == 0 || precursori.Id == 0 || rari.Id == 0 || mucchi != 2 || stato == null)
+        { Console.WriteLine($"  FALLITA: roba a terra non preparata (Dono {posto.Id}, mucchi {mucchi}, stato {stato})"); return false; }
+
+        File.WriteAllLines(LasciatoATerra, new[]
+        {
+            string.Join(" ", dono, esemplare, grado),
+            string.Create(Inv, $"{posto.Id} {posto.X} {posto.Z}"),
+            string.Create(Inv, $"{precursori.Id} {precursori.X} {precursori.Z}"),
+            string.Create(Inv, $"{rari.Id} {rari.X} {rari.Z}"),
+            stato,
+            conto,
+        });
+        Console.WriteLine($"  a terra prima del riavvio: Dono {dono} (esemplare {esemplare}, {stato}), " +
+                          $"2 Precursori e 3 Rari; conto: {conto}");
+        return true;
+    }
+
+    public static bool ATerraVerifica(string token, string host, int port)
+    {
+        if (!File.Exists(LasciatoATerra))
+        { Console.WriteLine("  FALLITA: non c'e' traccia della roba lasciata a terra"); return false; }
+        var righe = File.ReadAllLines(LasciatoATerra);
+        var testa = righe[0].Split(' ');
+        uint dono = uint.Parse(testa[0]);
+        ulong esemplare = ulong.Parse(testa[1]);
+        byte grado = byte.Parse(testa[2]);
+        var posto      = PostoLasciato(righe[1], "");
+        var precursori = PostoLasciato(righe[2], "");
+        var rari       = PostoLasciato(righe[3], "");
+        string statoAtt = righe[4], contoAtt = righe[5];
+
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda della roba a terra non e' rientrata"); return false; }
+
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+
+        string stato = s.ChiediAdmin($"unico stato {dono}", "unico: ");
+        string conto = ContoATerra(s);
+        int mucchi = s.ContaCristalli();
+        Console.WriteLine($"  a terra dopo il riavvio: Dono {dono} {stato}; conto: {conto}; mucchi di cristalli {mucchi}");
+        if (stato != statoAtt) Male($"il registro del Dono non e' tornato uguale (era '{statoAtt}')");
+        if (conto != contoAtt) Male($"il conto dei Precursori e' cambiato col riavvio (era '{contoAtt}')");
+        if (mucchi != 2) Male("attesi i due mucchi di cristalli, uno per ciascuno");
+
+        // Ognuno al suo posto, con lo stesso id, e si vede com'era.
+        void Guarda((ulong Id, float X, float Z) p, string cosa, int quanti, int sottotipo)
+        {
+            VaiA(s, p.X - 4f, p.Z);
+            if (!s.Attendi(() => s.Visto(p.Id) != null, 6)) { Male($"{cosa}: a terra non c'e' piu"); return; }
+            var v = s.Visto(p.Id);
+            if (v.Type != EntityType.DroppedItem || Dist(v.X, v.Z, p.X, p.Z) > 0.5f
+                || (int)v.Extra2 != quanti || (sottotipo >= 0 && (int)v.Extra3 != sottotipo))
+                Male($"{cosa}: tornato diverso ({v.Type}, {v.Extra2} pezzi, sottotipo {v.Extra3}, in {v.X:F1} {v.Z:F1})");
+        }
+        int Cristalli(CrystalType t)
+        { lock (s.Zaino) return s.Zaino.TryGetValue((ItemType.Crystal, (byte)t), out int n) ? n : 0; }
+
+        // Il Dono si raccoglie: torna lo stesso esemplare, col suo grado, ed e
+        // un passaggio di mano (l'aveva buttato B).
+        Guarda(posto, "il Dono", 1, -1);
+        VaiA(s, posto.X, posto.Z);
+        if (!s.Attendi(() => { lock (s.Zaino) return s.Istanze.ContainsKey(esemplare); }, 6))
+            Male($"raccogliendo il Dono non torna l'esemplare {esemplare}");
+        else
+        {
+            byte g;
+            lock (s.Zaino) g = s.GradiIstanze.GetValueOrDefault(esemplare);
+            if (g != grado) Male($"il Dono e' tornato di grado {g} invece di {grado}");
+        }
+        string preso = s.ChiediAdmin($"unico stato {dono}", "unico: ");
+        int passaggi = int.Parse(statoAtt.Split(' ')[^1]);
+        Console.WriteLine($"  raccolto dopo il riavvio: {preso}");
+        if (preso == null || int.Parse(preso.Split(' ')[^1]) != passaggi + 1)
+            Male($"il conto dei passaggi di mano doveva salire da {passaggi} a {passaggi + 1}");
+
+        foreach (var (p, t, n) in new[] { (precursori, CrystalType.Precursor, 2), (rari, CrystalType.Rare, 3) })
+        {
+            int prima = Cristalli(t);
+            Guarda(p, $"i cristalli {t}", n, (int)t);
+            VaiA(s, p.X, p.Z);
+            s.Attendi(() => Cristalli(t) >= prima + n, 6);
+            s.Attendi(() => false, 0.5);
+            if (Cristalli(t) != prima + n) Male($"raccolti {Cristalli(t) - prima} cristalli {t} invece di {n}");
+        }
+        if (s.ContaCristalli() != 0) Male("raccolto tutto, a terra resta un mucchio di cristalli");
+
+        // Dopo il caricamento i numeri nuovi non ripetono quelli ripresi.
+        s.Admin("give Axe 1");
+        s.Attendi(() => s.Istanze.Values.Any(i => i.Tipo == ItemType.Axe), 5);
+        ulong ascia;
+        lock (s.Zaino) ascia = s.Istanze.Where(i => i.Value.Tipo == ItemType.Axe).Select(i => i.Key).DefaultIfEmpty().Max();
+        var nuovo = PostoLasciato(s.ChiediAdmin("contacristalli lascia Rare 1", "cristalli lasciati: "), "");
+        if (ascia <= esemplare) Male($"un esemplare nuovo ha preso l'id {ascia}, non oltre quello del Dono ({esemplare})");
+        if (nuovo.Id <= Math.Max(posto.Id, Math.Max(precursori.Id, rari.Id)))
+            Male($"un oggetto nuovo a terra ha preso l'id {nuovo.Id}, gia' usato");
+
+        s.Admin("contacristalli azzera");
+        SvuotaTutto(s);
+        if (ok) Console.WriteLine("  OK: il Dono e i cristalli a terra hanno superato il riavvio, senza doppioni");
+        return ok;
+    }
+
     public static bool PersistenzaPrepara(string token, string host, int port)
     {
         using var s = new Sonda(token, host, port);

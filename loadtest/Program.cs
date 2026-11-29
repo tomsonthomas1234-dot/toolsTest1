@@ -115,9 +115,11 @@ if (modoRegole)
         return Regole.RadicatiPrepara(tokens[1], host, port)
              & Regole.ModerazionePrepara(tokens[0], host, port)
              & Regole.OrdaPrepara(tokens[3], host, port)
+             & Regole.ATerraPrepara(tokens[1], tokens[0], host, port)
              & Regole.PersistenzaPrepara(tokens[3], host, port) ? 0 : 1;
     if (metaPersistenza == "verifica")
         return Regole.PersistenzaVerifica(tokens[3], host, port, "dopo il riavvio")
+             & Regole.ATerraVerifica(tokens[1], host, port)
              & Regole.OrdaVerifica(tokens[3], host, port)
              & Regole.RadicatiVerifica(tokens[1], host, port)
              & Regole.ModerazioneVerifica(tokens[0], TokenBersaglio, host, port) ? 0 : 1;
