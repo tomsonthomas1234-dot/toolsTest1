@@ -47,6 +47,7 @@ sealed class Sonda : IDisposable
     public SanctuaryStateMsg UltimoSantuario;
     public OutcropStateMsg UltimoAffioramento;   // A9f
     public volatile VillageTalkMsg UltimaParola;   // A9h
+    public volatile VillageAlertMsg UltimaAllerta;   // A9k
 
     /// Lo stato dell'Affioramento secondo il server (comando admin
     /// "affioramento", piu' eventuali argomenti).
@@ -500,6 +501,11 @@ sealed class Sonda : IDisposable
                     case NetMsgType.VillageTalk:
                         UltimaParola = MessagePack.MessagePackSerializer
                                            .Deserialize<VillageTalkMsg>(env.Payload);
+                        break;
+
+                    case NetMsgType.VillageAlert:
+                        UltimaAllerta = MessagePack.MessagePackSerializer
+                                            .Deserialize<VillageAlertMsg>(env.Payload);
                         break;
 
                     case NetMsgType.Chat:
@@ -15274,20 +15280,15 @@ static class Regole
             if (l3 == 0 || r.Parola?.State != VillageDialog.Completed || a.Cristalli(CrystalType.Common) != 2)
                 Male("dopo tre belve il vecchio doveva dare il secondo cristallo Comune");
 
-            // Nel villaggio del centro, per ora, nessuna quest vera (A9k); i
-            // Rari hanno la loro prova ("quest rare").
-            if (!TrovaVillaggio(a, 3, out int epico, out float ex, out float ez, out ulong vepico)) Male("nessun villaggio Epico");
+            // Il villaggio del centro offre la difesa (A9k, prova "quest epiche");
+            // i Rari hanno la loro prova ("quest rare"). Qui non la si accetta.
+            if (!TrovaVillaggio(a, 3, out int epico, out _, out _, out _)) Male("nessun villaggio Epico");
             else
             {
-                Vai(a, ex + 1.5f, ez);
-                Pausa(1);
-                Parla(a, vepico, VillageAction.Talk);
-                Parla(a, vepico, VillageAction.Accept);
-                r = Parla(a, vepico, VillageAction.Talk);
                 st = a.ChiediAdmin($"villaggi stato {epico}", "stato villaggio: ") ?? "";
-                Console.WriteLine($"  villaggio Epico {epico}: {RigaParola(r)}; {st}");
-                if (r.Parola?.State != VillageDialog.Accepted || !st.Contains("quest nessuna"))
-                    Male("il villaggio Epico non doveva ancora avere una quest vera");
+                Console.WriteLine($"  villaggio Epico {epico}: {st}");
+                if (!st.Contains("quest difesa"))
+                    Male("il villaggio Epico doveva offrire la difesa");
             }
         }
         finally
@@ -15606,6 +15607,166 @@ static class Regole
         }
 
         if (ok) Console.WriteLine("  OK: la belva forte sta dove dice il vecchio, conta solo per chi ha accettato, torna forte e da un cristallo Raro");
+        return ok;
+    }
+
+    public static bool QuestEpiche(string tokenA, string tokenB, string host, int port)
+    {
+        Console.WriteLine("--- quest epiche: difendere il villaggio del centro dalle ondate, restando in piedi e vicino, per un cristallo Epico; tutti lo vedono sulla minimappa");
+
+        using var a = new Sonda(tokenA, host, port);
+        using var b = new Sonda(tokenB, host, port);
+        if (!a.AttendiPronta() || !b.AttendiPronta()) { Console.WriteLine("  FALLITA: le sonde non sono entrate in gioco"); return false; }
+
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+        void Pausa(double secondi) { a.Attendi(() => false, secondi); b.Attendi(() => false, 0.1); }
+        void Vai(Sonda s, float px, float pz)
+        {
+            s.Admin($"tp {px.ToString(Inv)} {pz.ToString(Inv)}");
+            s.Attendi(() => Dist(s.X, s.Z, px, pz) < 1f, 8);
+        }
+        string Allerta(Sonda s) => s.UltimaAllerta is not { } m ? "(nessun messaggio)"
+            : m.Villages.Length == 0 ? "nessuna difesa"
+            : string.Join("; ", m.Villages.Select(v =>
+                $"vecchio {v.ElderId} a {v.X:F0},{v.Z:F0}, fra {v.SecondsLeft}, fazione {v.Faction}"));
+
+        try
+        {
+            a.Admin("villaggi torna");
+            a.Admin("villaggi azzera");
+            a.Admin("setvitality 1");
+            a.Admin("setfaction 1");
+            b.Admin("setfaction 2");
+            a.Admin("clearinv");
+            a.Admin("aterra rialza");
+            b.Admin("aterra rialza");
+            a.Admin("sethp 1000");
+            b.Admin("sethp 1000");
+            a.ChiediAdmin("segnoprova si", "segno di prova: ");
+            b.ChiediAdmin("segnoprova si", "segno di prova: ");
+            Pausa(1.5);
+
+            if (!TrovaVillaggio(a, 3, out int n, out float x, out float z, out ulong vecchio))
+            { Male("nessun villaggio Epico"); return false; }
+            string Stato(Sonda s) => s.ChiediAdmin($"villaggi stato {n}", "stato villaggio: ") ?? "";
+            string Difesa(string cosa = "") =>
+                a.ChiediAdmin($"villaggi difesa {n}{(cosa == "" ? "" : " " + cosa)}", "difesa: ") ?? "";
+
+            var q = a.ChiediAdmin($"villaggi quest {n} difesa", "villaggi: ") ?? "";
+            var st = Stato(a);
+            Console.WriteLine($"  villaggio Epico {n} a {x:F0},{z:F0}: {st}; {Difesa()}");
+            if (!q.Contains("quest difesa") || !st.Contains("quest difesa"))
+            { Male($"il villaggio Epico doveva offrire la difesa ({q})"); return false; }
+
+            // B guarda da lontano: prima nessuna difesa sulla minimappa.
+            Vai(b, x + 150f, z);
+            b.UltimaAllerta = null;
+            b.Admin("villaggi");   // un giro di rete
+            Pausa(1);
+            b.Attendi(() => b.UltimaAllerta != null, 2);
+            if (b.UltimaAllerta is { Villages.Length: > 0 })
+                Male($"prima di accettare non doveva esserci nessuna difesa sulla minimappa ({Allerta(b)})");
+
+            // Accettata al buio: solo adesso il vecchio dice cosa c'e da fare.
+            Vai(a, x + 1.5f, z);
+            Pausa(1);
+            var r = Parla(a, vecchio, VillageAction.Talk);
+            r = Parla(a, vecchio, VillageAction.Accept);
+            Console.WriteLine($"  accettata: {RigaParola(r)}: {r.Parola?.Text}");
+            if (r.Parola?.State != VillageDialog.Accepted || !r.Parola.Text.Contains("arrivando") ||
+                r.Parola.Text.Contains("cristall"))
+                Male("accettata, il vecchio doveva dire di difendere il villaggio, senza nominare il cristallo");
+
+            bool vista = b.Attendi(() => b.UltimaAllerta is { Villages.Length: 1 }, 4);
+            var al = b.UltimaAllerta?.Villages.FirstOrDefault();
+            Console.WriteLine($"  B, lontano 150 m: {Allerta(b)}");
+            if (!vista || al == null || al.ElderId != vecchio || Dist(al.X, al.Z, x, z) > 0.5f ||
+                al.SecondsLeft < 170 || al.SecondsLeft > 180 || al.Faction != 1)
+                Male("B doveva vedere sulla minimappa la difesa del villaggio, coi secondi che mancano e la fazione di A");
+
+            // La prima ondata: predoni, a terra piena.
+            Pausa(7);
+            var d = Difesa();
+            Console.WriteLine($"  dopo 7 secondi: {d}");
+            if (Campo(d, "in corso") != 1 || Campo(d, "ondate") != 1 || Campo(d, "assalitori") != 2 ||
+                Campo(d, "echi") != 0 || Campo(d, "difensori") != 1)
+                Male("dopo 5 secondi doveva arrivare la prima ondata, due predoni, con A a difendere");
+            r = Parla(a, vecchio, VillageAction.Talk);
+            Console.WriteLine($"  A parla durante la difesa: {RigaParola(r)}: {r.Parola?.Text}");
+            if (r.Parola?.State != VillageDialog.Accepted || !r.Parola.Text.Contains("Non è finita"))
+                Male("durante la difesa il vecchio doveva dire di restare");
+
+            // A se ne va: difesa persa, e nessuno difende piu.
+            Vai(a, x + 40f, z);
+            Pausa(2);
+            d = Difesa();
+            st = Stato(a);
+            bool spenta = b.Attendi(() => b.UltimaAllerta is { Villages.Length: 0 }, 3);
+            Console.WriteLine($"  A lontano 40 m: {d}; {st}; B: {Allerta(b)}");
+            if (Campo(d, "in corso") != 0 || Campo(d, "assalitori") != 0 || Campo(st, "belve") != 2 || !spenta)
+                Male("lasciato il villaggio, la difesa di A doveva essere persa, gli assalitori andati e la minimappa vuota");
+
+            // Torna dal vecchio: la ricomincia. B si unisce, poi va a terra.
+            Vai(a, x + 1.5f, z);
+            Pausa(1);
+            r = Parla(a, vecchio, VillageAction.Talk);
+            Console.WriteLine($"  A torna dal vecchio: {RigaParola(r)}: {r.Parola?.Text}");
+            if (r.Parola?.State != VillageDialog.Accepted || !r.Parola.Text.Contains("Torneranno"))
+                Male("tornando dal vecchio A doveva ricominciare la difesa");
+            Vai(b, x - 1.5f, z);
+            Pausa(1);
+            Parla(b, vecchio, VillageAction.Talk);
+            var rb = Parla(b, vecchio, VillageAction.Accept);
+            d = Difesa();
+            Console.WriteLine($"  B accetta: {RigaParola(rb)}; {d}");
+            if (Campo(d, "in corso") != 1 || Campo(d, "difensori") != 2 || Campo(d, "fazione") != 1)
+                Male("B doveva unirsi alla difesa cominciata da A, fazione 1");
+            b.Admin("aterra cadi");
+            Pausa(2);
+            d = Difesa();
+            string stb = Stato(b);
+            Console.WriteLine($"  B a terra: {d}; B: {stb}");
+            if (Campo(d, "difensori") != 1 || Campo(stb, "belve") != 2 || Campo(d, "in corso") != 1)
+                Male("B a terra doveva perdere la difesa, e A continuare");
+            b.Admin("aterra rialza");
+
+            // Fino alla fine: A resta, la difesa riesce.
+            Difesa("avanti 200");
+            Pausa(2);
+            d = Difesa();
+            st = Stato(a);
+            spenta = b.Attendi(() => b.UltimaAllerta is { Villages.Length: 0 }, 3);
+            Console.WriteLine($"  alla fine: {d}; {st}; B: {Allerta(b)}");
+            if (Campo(d, "in corso") != 0 || Campo(d, "assalitori") != 0 || Campo(st, "belve") != 1 || !spenta)
+                Male("finito il tempo con A in piedi accanto al villaggio, la difesa doveva riuscire e la minimappa svuotarsi");
+
+            int epiciPrima = a.Cristalli(CrystalType.Epic);
+            r = Parla(a, vecchio, VillageAction.Talk);
+            a.Attendi(() => a.Cristalli(CrystalType.Epic) == epiciPrima + 1, 3);
+            st = Stato(a);
+            Console.WriteLine($"  A torna dal vecchio: {RigaParola(r)}; cristalli epici {a.Cristalli(CrystalType.Epic)}; {st}");
+            if (r.Parola?.State != VillageDialog.Completed || a.Cristalli(CrystalType.Epic) != epiciPrima + 1)
+                Male("dopo la difesa riuscita il vecchio doveva dare un cristallo Epico");
+            if (!st.EndsWith("risposta nessuna") || !st.Contains("quest difesa"))
+                Male("dopo il premio il villaggio doveva offrire di nuovo la difesa a tutti");
+        }
+        finally
+        {
+            a.ChiediAdmin("segnoprova si", "segno di prova: ");
+            a.Admin("aterra rialza");
+            b.Admin("aterra rialza");
+            a.Admin("sethp 1000");
+            a.Admin("clearinv");
+            a.Admin("tp 30 30");
+            b.Admin("tp 32 30");
+            a.Admin("villaggi azzera");
+            Pausa(2);
+            a.Admin("villaggi via");
+            Pausa(0.5);
+        }
+
+        if (ok) Console.WriteLine("  OK: la difesa del villaggio Epico si vede sulla minimappa, si perde cadendo o andando via, e chi resiste riceve un cristallo Epico");
         return ok;
     }
 

@@ -177,6 +177,7 @@ if (modoRegole)
         ("quest comuni",            () => Regole.QuestComuni(tokens[1], tokens[0], host, port)),
         ("quest rare",              () => Regole.QuestRare(tokens[1], tokens[0], host, port)),
         ("belva forte",             () => Regole.BelvaForte(tokens[1], tokens[0], host, port)),
+        ("quest epiche",            () => Regole.QuestEpiche(tokens[1], tokens[0], host, port)),
         // Presto: per provare la soglia il mondo non deve essere gia' pieno di
         // Precursori lasciati dalle prove di dopo.
         ("tetto dei precursori",    () => Regole.TettoDeiPrecursori(tokens[1], tokens[0], host, port)),
