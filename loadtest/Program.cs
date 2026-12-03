@@ -123,7 +123,8 @@ if (modoRegole)
     // La moderazione usa la prima sonda e non la quarta: prima di tutto,
     // e dopo il riavvio per ultima, cosi' non si mette in mezzo.
     if (metaPersistenza == "prepara")
-        return Regole.RadicatiPrepara(tokens[1], host, port)
+        return Regole.CoviPrepara(tokens[1], host, port)
+             & Regole.RadicatiPrepara(tokens[1], host, port)
              & Regole.VillaggiPrepara(tokens[1], host, port)
              & Regole.AffioramentoPrepara(tokens[1], host, port)
              & Regole.ModerazionePrepara(tokens[0], host, port)
@@ -135,6 +136,7 @@ if (modoRegole)
     if (metaPersistenza == "verifica")
         return Regole.PersistenzaVerifica(tokens[3], host, port, "dopo il riavvio")
              & Regole.IdOggettiVerifica(TokenSonda(5), TokenSonda(6), host, port)
+             & Regole.CoviVerifica(tokens[1], host, port)
              & Regole.ATerraVerifica(tokens[1], host, port)
              & Regole.OrdaVerifica(tokens[3], host, port)
              & Regole.RadicatiVerifica(tokens[1], host, port)
@@ -174,6 +176,7 @@ if (modoRegole)
         ("vene di cristallo",       () => Regole.VeneDiCristallo(tokens[1], host, port)),
         ("radicati",                () => Regole.IRadicati(tokens[1], host, port)),
         ("villaggi",                () => Regole.IVillaggi(tokens[1], tokens[0], host, port)),
+        ("covi",                    () => Regole.ICovi(tokens[1], host, port)),
         ("quest comuni",            () => Regole.QuestComuni(tokens[1], tokens[0], host, port)),
         ("quest rare",              () => Regole.QuestRare(tokens[1], tokens[0], host, port)),
         ("belva forte",             () => Regole.BelvaForte(tokens[1], tokens[0], host, port)),
@@ -269,6 +272,8 @@ if (modoRegole)
     if (!Regole.SpegniAffioramento(tokens[1], host, port)) falliti++;
     // E senza gli abitanti dei villaggi (A9h).
     if (!Regole.TogliVillaggi(tokens[1], host, port)) falliti++;
+    // E senza i covi dei Radicati (A9m).
+    if (!Regole.TogliCovi(tokens[1], host, port)) falliti++;
     foreach (var (nome, esegui) in prove)
     {
         Console.WriteLine();
