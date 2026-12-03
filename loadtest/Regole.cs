@@ -15904,6 +15904,269 @@ static class Regole
         return ok;
     }
 
+    // ---- i covi dei Radicati (A9m) ---------------------------------------------
+    //
+    // Le altre prove girano senza i covi ("covi via", all'inizio di Program):
+    // qui tornano, e alla fine se ne vanno di nuovo.
+
+    public static bool TogliCovi(string token, string host, int port)
+    {
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta() || s.ChiediAdmin("covi via", "covi: ") != "via")
+        { Console.WriteLine("  FALLITA: i covi non si sono tolti prima delle altre prove"); return false; }
+        return true;
+    }
+
+    /// Il covo di quel grado piu' vicino al centro del mondo: numero e posto.
+    static bool TrovaCovo(Sonda s, int grado, out int n, out float x, out float z)
+    {
+        n = -1; x = z = 0f;
+        s.Admin("tp 0 0");
+        s.Attendi(() => Dist(s.X, s.Z, 0f, 0f) < 1f, 8);
+        var p = s.ChiediAdmin($"covi trova {grado}", "covo: ")?.Split(", ");
+        return p is { Length: 3 } &&
+               int.TryParse(p[0].Substring(2), out n) &&
+               float.TryParse(p[1].Substring(2), System.Globalization.NumberStyles.Float, Inv, out x) &&
+               float.TryParse(p[2].Substring(2), System.Globalization.NumberStyles.Float, Inv, out z);
+    }
+
+    static string FileCovi =>
+        System.IO.Path.Combine(System.IO.Path.GetTempPath(), "precursori-prova-covi.txt");
+
+    public static bool ICovi(string token, string host, int port)
+    {
+        Console.WriteLine("--- covi: Rari sulle isole intermedie, Epici al centro, il custode lascia il cristallo, bonus in zona nemica, si ripopolano");
+
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+        void Pausa(double secondi) => s.Attendi(() => false, secondi);
+        void Vai(float x, float z)
+        {
+            s.Admin($"tp {x.ToString(Inv)} {z.ToString(Inv)}");
+            s.Attendi(() => Dist(s.X, s.Z, x, z) < 1f, 8);
+        }
+        void Segno(bool messo) => s.ChiediAdmin(messo ? "segnoprova si" : "segnoprova no", "segno di prova: ");
+        int padroneDaTogliere = -1;
+
+        try
+        {
+            s.Admin("covi torna");
+            s.Admin("setvitality 1");
+            s.Admin("covi matura");
+            s.Admin("covi dado caso");
+            s.Admin("setfaction 1");
+            s.Admin("clearinv");
+            s.Admin("sethp 1000");
+            Segno(true);
+            Pausa(1.5);
+            var conto = s.ChiediAdmin("covi", "covi: ");
+            Console.WriteLine($"  {conto}");
+            if (conto != "rari 2, epici 3, svuotati 0, spenti no")
+                Male("attesi 2 covi Rari e 3 Epici, tutti pieni");
+
+            if (!TrovaCovo(s, 3, out int ep, out float ex, out float ez) ||
+                !TrovaCovo(s, 2, out int ra, out float rx, out float rz))
+            { Male("covi non trovati"); return false; }
+            string Stato(int n) => s.ChiediAdmin($"covi stato {n}", "covo: ");
+
+            var st = Stato(ep);
+            Console.WriteLine($"  covo Epico {ep} a ({ex:F0}, {ez:F0}): {st}");
+            if (Campo(st, "isola") != 3 /* isola centrale */ || Campo(st, "custode") != 1 ||
+                Campo(st, "piena") != 600 || Campo(st, "danno") != 30 ||
+                Campo(st, "guardie") != 4 || Campo(st, "gtipo") != (int)EntityType.RootSentinel ||
+                Campo(st, "gpiena") != 240 || Campo(st, "gdanno") != 27 || Campo(st, "caccia") != 0)
+                Male("il covo Epico doveva stare al centro, col custode da 600 e 30 e quattro sentinelle da 240 e 27, tranquilli");
+            var sr = Stato(ra);
+            Console.WriteLine($"  covo Raro {ra} a ({rx:F0}, {rz:F0}): {sr}");
+            if (Campo(sr, "isola") != 2 /* isola intermedia */ || Campo(sr, "custode") != 1 ||
+                Campo(sr, "piena") != 300 || Campo(sr, "danno") != 20 ||
+                Campo(sr, "guardie") != 3 || Campo(sr, "gtipo") != (int)EntityType.RootGuard ||
+                Campo(sr, "gpiena") != 120 || Campo(sr, "gdanno") != 15)
+                Male("il covo Raro doveva stare su un'isola intermedia, col custode da 300 e 20 e tre guardie da 120 e 15");
+
+            // Il custode si vede, col suo tipo e il grado del covo.
+            ulong custode = (ulong)Campo(st, "custodeid");
+            Vai(ex + 12f, ez);
+            if (!s.Attendi(() => s.Visto(custode) != null, 6)) Male("il custode non si vede");
+            else if (s.Visto(custode) is var v &&
+                     (v.Type != EntityType.RootWarden || (int)v.Extra1 != 600 || (int)v.Extra3 != 3))
+                Male($"il custode arriva come {v.Type}, vita piena {v.Extra1}, grado {v.Extra3}");
+
+            // Chi si avvicina all'ingresso li fa muovere, come i Radicati delle vene.
+            Segno(false);
+            Vai(ex + 5f, ez);
+            bool caccia = s.Attendi(() => Campo(Stato(ep), "caccia") > 0, 4);
+            Console.WriteLine($"  a 5 m dall'ingresso: caccia {(caccia ? "si" : "no")}");
+            if (!caccia) Male("a 5 m dall'ingresso il covo doveva attaccare");
+            Segno(true);
+            Vai(ex + 45f, ez);
+            s.Admin("aterra rialza");
+            s.Admin("sethp 1000");
+            Pausa(2);
+
+            // Abbattuto il custode in un settore senza stendardo: l'Epico a terra e
+            // basta, anche col dado che dice si; il covo e svuotato per sei ore.
+            s.Admin("contacristalli azzera");
+            s.ChiediAdmin("covi dado si", "covi: ");
+            var b = s.ChiediAdmin($"covi abbatti {ep}", "covo: ");
+            Pausa(1);
+            int mucchi = s.ContaCristalli();
+            st = Stato(ep);
+            Console.WriteLine($"  custode abbattuto in un settore libero: {b}; mucchi a terra {mucchi}");
+            Console.WriteLine($"  covo svuotato: {st}");
+            if (b != "abbattuto, grado 3, quanti 1, bonus 0, nemica 0" || mucchi != 1)
+                Male("fuori dalla zona nemica il custode doveva lasciare un Epico e basta");
+            if (Campo(st, "custode") != 0 || Campo(st, "fra") < 21590 || Campo(st, "fra") > 21600)
+                Male("abbattuto il custode, il covo doveva ripopolarsi fra sei ore");
+            if (s.ChiediAdmin("covi", "covi: ") != "rari 2, epici 3, svuotati 1, spenti no")
+                Male("atteso un covo svuotato");
+
+            // A covo svuotato le guardie abbattute aspettano il ripopolamento.
+            var u = s.ChiediAdmin($"covi uccidi {ep}", "covo: ");
+            st = Stato(ep);
+            Console.WriteLine($"  {u}: {st}");
+            if (Campo(st, "guardie") != 0 || Campo(st, "gfra") != -1)
+                Male("le guardie di un covo svuotato dovevano aspettare il ripopolamento");
+
+            // Sei ore di server acceso dopo, il covo e di nuovo pieno.
+            s.Admin("orologio avanti 21000");
+            Pausa(2);
+            if (Campo(Stato(ep), "custode") != 0) Male("dopo meno di sei ore il covo doveva essere ancora vuoto");
+            s.Admin("orologio avanti 700");
+            Pausa(2);
+            st = Stato(ep);
+            Console.WriteLine($"  sei ore dopo: {st}");
+            if (Campo(st, "custode") != 1 || Campo(st, "vita") != 600 || Campo(st, "guardie") != 4 || Campo(st, "fra") != 0)
+                Male("dopo sei ore il covo doveva tornare pieno, custode e guardie");
+
+            // Col custode in piedi una guardia abbattuta torna fra dieci minuti.
+            s.ChiediAdmin($"covi uccidi {ra}", "covo: ");
+            sr = Stato(ra);
+            Console.WriteLine($"  guardie abbattute col custode in piedi: {sr}");
+            if (Campo(sr, "guardie") != 0 || Campo(sr, "gfra") < 590 || Campo(sr, "gfra") > 600)
+                Male("col custode in piedi le guardie dovevano tornare fra dieci minuti");
+            s.Admin("covi matura");
+
+            // Forza secondo la terra, come i Radicati delle vene.
+            s.Admin("setvitality 0.4");
+            Pausa(1.5);
+            s.ChiediAdmin($"covi abbatti {ep}", "covo: ");
+            s.Admin("covi matura");
+            Pausa(1);
+            st = Stato(ep);
+            Console.WriteLine($"  terra a 0.4: {st}");
+            if (Campo(st, "piena") != 420 || Campo(st, "danno") != 21 || Campo(st, "gpiena") != 168 || Campo(st, "gdanno") != 19)
+                Male("con la terra a 0.4 attesi il custode da 420 e 21 e le sentinelle da 168 e 19");
+            s.Admin("setvitality 1");
+            Pausa(1.5);
+            s.ChiediAdmin($"covi abbatti {ep}", "covo: ");
+            s.Admin("covi matura");
+
+            // Zona nemica: il covo Raro nel settore di un'altra fazione. Col dado
+            // che dice si, anche un Comune; col dado che dice no, solo il Raro.
+            int mia = Campo(sr, "tua");
+            int altra = mia % 4 + 1;
+            padroneDaTogliere = ra;
+            Console.WriteLine($"  {s.ChiediAdmin($"covi padrone {ra} {altra}", "covo: ")} (la sonda e' della fazione {mia})");
+            void Abbatti(string dado, string atteso, int mucchiAttesi, string cosa)
+            {
+                s.Admin("covi matura");
+                s.Admin("contacristalli azzera");
+                s.ChiediAdmin($"covi dado {dado}", "covi: ");
+                Pausa(1);
+                var r = s.ChiediAdmin($"covi abbatti {ra}", "covo: ");
+                Pausa(1);
+                int m = s.ContaCristalli();
+                Console.WriteLine($"  {cosa}, dado {dado}: {r}; mucchi a terra {m}");
+                if (r != atteso || m != mucchiAttesi) Male($"{cosa}, col dado che dice {dado}, atteso '{atteso}' e {mucchiAttesi} mucchi");
+            }
+            Abbatti("si", "abbattuto, grado 2, quanti 1, bonus 1, nemica 1", 2, "in zona nemica");
+            Abbatti("no", "abbattuto, grado 2, quanti 1, bonus 0, nemica 1", 1, "in zona nemica");
+            s.ChiediAdmin($"covi padrone {ra} {mia}", "covo: ");
+            Abbatti("si", "abbattuto, grado 2, quanti 1, bonus 0, nemica 0", 1, "nel settore della propria fazione");
+        }
+        finally
+        {
+            Segno(true);
+            if (padroneDaTogliere >= 0) s.Admin($"covi padrone {padroneDaTogliere} 0");
+            s.Admin("covi dado caso");
+            s.Admin("setvitality 1");
+            s.Admin("covi matura");
+            s.Admin("contacristalli azzera");
+            s.Admin("aterra rialza");
+            s.Admin("sethp 1000");
+            s.Dotazione(ItemType.None, ItemType.None, SideItemType.None);
+            s.Admin("clearinv");
+            s.Admin("tp 30 30");
+            Pausa(2);
+            s.Admin("covi via");
+            Pausa(0.5);
+        }
+
+        if (ok) Console.WriteLine("  OK: i covi stanno dove devono, il custode lascia il cristallo del covo, il bonus vale solo in zona nemica, e si ripopolano dopo sei ore");
+        return ok;
+    }
+
+    /// Prima del riavvio: un covo Epico svuotato e le guardie di un Raro a terra.
+    public static bool CoviPrepara(string token, string host, int port)
+    {
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+        s.Admin("covi torna");
+        s.Admin("covi matura");
+        s.Admin("segnoprova si");
+        if (!TrovaCovo(s, 3, out int ep, out float ex, out float ez) || !TrovaCovo(s, 2, out int ra, out _, out _))
+        { Console.WriteLine("  FALLITA: covi non trovati"); return false; }
+        var b = s.ChiediAdmin($"covi abbatti {ep}", "covo: ");
+        s.ChiediAdmin($"covi uccidi {ra}", "covo: ");
+        s.Admin("tp 30 30");
+        s.Attendi(() => false, 7);   // un salvataggio passa (ogni 5 secondi)
+        var st = s.ChiediAdmin($"covi stato {ep}", "covo: ");
+        var sr = s.ChiediAdmin($"covi stato {ra}", "covo: ");
+        System.IO.File.WriteAllText(FileCovi, string.Create(Inv, $"{ep};{ex:F2};{ez:F2};{ra}"));
+        Console.WriteLine($"  covi prima del riavvio: {b}; Epico {ep}: {st}; Raro {ra}: {sr}");
+        // Le prove di persistenza dopo questa girano senza covi.
+        s.Admin("covi via");
+        s.Attendi(() => false, 0.5);
+        return st != null && Campo(st, "custode") == 0 && sr != null && Campo(sr, "guardie") == 0;
+    }
+
+    public static bool CoviVerifica(string token, string host, int port)
+    {
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+        try
+        {
+            var p = System.IO.File.ReadAllText(FileCovi).Split(';');
+            int ep = int.Parse(p[0]), ra = int.Parse(p[3]);
+            float ex = float.Parse(p[1], Inv), ez = float.Parse(p[2], Inv);
+            if (!TrovaCovo(s, 3, out int n, out float x, out float z))
+            { Console.WriteLine("  FALLITA: covi non trovati dopo il riavvio"); return false; }
+            var st = s.ChiediAdmin($"covi stato {ep}", "covo: ");
+            var sr = s.ChiediAdmin($"covi stato {ra}", "covo: ");
+            Console.WriteLine($"  covi dopo il riavvio: Epico {n} a ({x:F2}, {z:F2}): {st}; Raro {ra}: {sr}");
+            bool ok = true;
+            if (n != ep || Dist(x, z, ex, ez) > 0.05f)
+            { Console.WriteLine($"  FALLITA: il covo Epico doveva restare il {ep} a ({ex:F2}, {ez:F2})"); ok = false; }
+            int fra = Campo(st, "fra");
+            if (Campo(st, "custode") != 0 || fra < 21000 || fra > 21600)
+            { Console.WriteLine("  FALLITA: il covo svuotato doveva restare svuotato, col tempo che gli mancava"); ok = false; }
+            int gfra = Campo(sr, "gfra");
+            if (Campo(sr, "guardie") != 0 || gfra < 500 || gfra > 600)
+            { Console.WriteLine("  FALLITA: le guardie cadute del covo Raro dovevano restare cadute, col tempo che gli mancava"); ok = false; }
+            return ok;
+        }
+        finally
+        {
+            s.Admin("tp 30 30");
+            s.Admin("covi via");
+            s.Attendi(() => false, 0.5);
+        }
+    }
+
     static readonly System.Globalization.CultureInfo Inv =
         System.Globalization.CultureInfo.InvariantCulture;
 }
