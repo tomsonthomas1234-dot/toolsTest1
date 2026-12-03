@@ -14986,6 +14986,21 @@ static class Regole
             s.Attendi(() => Dist(s.X, s.Z, px, pz) < 1f, 8);
         }
         void Segno(Sonda s, bool messo) => s.ChiediAdmin(messo ? "segnoprova si" : "segnoprova no", "segno di prova: ");
+        // Lupi e cinghiali selvatici attorno al villaggio. Tolto il segno di
+        // prova, le sonde esistono anche per loro: un cinghiale di passaggio
+        // (15 di danno ogni 1,3 s, la vede da 6 m) la feriva mentre la prova
+        // guardava se gli abitanti restano pacifici, e la prova cadeva (A9m2).
+        // Si tolgono prima quelli entro 60 m: un lupo gira fino a 32 m da
+        // casa e vede da 15.
+        void ViaLeBelve(Sonda s, float px, float pz)
+        {
+            List<ulong> belve;
+            lock (s.Mondo) belve = s.Mondo.Values
+                .Where(e => (e.Type == EntityType.Boar || e.Type == EntityType.Wolf) && Dist(e.X, e.Z, px, pz) < 60f)
+                .Select(e => e.EntityId).ToList();
+            foreach (var id in belve) s.Admin($"remove {id}");
+            if (belve.Count > 0) Console.WriteLine($"  tolte {belve.Count} belve selvatiche entro 60 m dal villaggio");
+        }
 
         try
         {
@@ -14996,6 +15011,7 @@ static class Regole
             b.Admin("setfaction 2");
             a.Admin("clearinv");
             a.Admin("sethp 1000");
+            b.Admin("sethp 1000");
             Segno(a, true);
             Segno(b, true);
             Pausa(1.5);
@@ -15017,6 +15033,7 @@ static class Regole
             if (r.Ok) Male("da 6 m non si doveva poter parlare");
 
             // Pacifici anche con chi gli sta in mezzo.
+            ViaLeBelve(a, x, z);
             Vai(a, x + 1.5f, z);
             Segno(a, false);
             Pausa(0.5);
@@ -15083,6 +15100,7 @@ static class Regole
                 Male("A non doveva piu' poter parlare, B (altra fazione) si'");
 
             // Gli si avventano contro, e B la lasciano stare.
+            ViaLeBelve(a, x, z);
             Segno(a, false);
             Segno(b, false);
             vita = a.Stato(a.Id).Vita;
@@ -16330,10 +16348,16 @@ static class Regole
 
             // Il cristallo lasciato dentro non si perde: chiusa la copia vuota, e'
             // all'ingresso.
+            // Il cristallo esce a 1,5 m dall'ingresso verso il centro del mondo:
+            // nessuna sonda deve stare li, o lo raccoglie da sola (1,8 m). La
+            // fazione 1 aspettava a 2 m, e secondo dove stava il covo se lo
+            // prendeva (A9m2). Poi si guarda dalla parte opposta al centro.
+            Vai(s, rx + 30f, rz + 10f);
             Vai(b, rx + 30f, rz);
             b.Attendi(() => false, 32);
             var aTerra = b.ChiediAdmin($"covi stato {ra}", "covo: ");
-            Vai(b, rx + 4f, rz);
+            float dc = MathF.Max(0.01f, MathF.Sqrt(rx * rx + rz * rz));
+            Vai(b, rx + rx / dc * 4f, rz + rz / dc * 4f);
             bool visto = b.Attendi(() => b.Mondo.Values.Any(e => e.Type == EntityType.DroppedItem && Dist(e.X, e.Z, rx, rz) < 4f), 4);
             Console.WriteLine($"  trenta secondi dopo: copie {Campo(aTerra, "copie")}; cristallo all'ingresso {(visto ? "si" : "no")}");
             if (Campo(aTerra, "copie") != 0 || !visto) Male("la copia vuota doveva chiudersi e il cristallo rimasto dentro uscire all'ingresso");
