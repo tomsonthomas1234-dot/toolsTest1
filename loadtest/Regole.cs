@@ -48,6 +48,7 @@ sealed class Sonda : IDisposable
     public OutcropStateMsg UltimoAffioramento;   // A9f
     public volatile VillageTalkMsg UltimaParola;   // A9h
     public volatile VillageAlertMsg UltimaAllerta;   // A9k
+    public volatile DenInteriorMsg UltimoInterno;    // A9m2
 
     /// Lo stato dell'Affioramento secondo il server (comando admin
     /// "affioramento", piu' eventuali argomenti).
@@ -501,6 +502,11 @@ sealed class Sonda : IDisposable
                     case NetMsgType.VillageTalk:
                         UltimaParola = MessagePack.MessagePackSerializer
                                            .Deserialize<VillageTalkMsg>(env.Payload);
+                        break;
+
+                    case NetMsgType.DenInterior:
+                        UltimoInterno = MessagePack.MessagePackSerializer
+                                            .Deserialize<DenInteriorMsg>(env.Payload);
                         break;
 
                     case NetMsgType.VillageAlert:
@@ -16078,39 +16084,79 @@ static class Regole
         return true;
     }
 
-    /// Il covo di quel grado piu' vicino al centro del mondo: numero e posto.
-    static bool TrovaCovo(Sonda s, int grado, out int n, out float x, out float z)
+    /// Il covo di quel grado piu' vicino al centro del mondo: numero, posto
+    /// dell'ingresso e id dell'ingresso (A9m2).
+    static bool TrovaCovo(Sonda s, int grado, out int n, out float x, out float z) =>
+        TrovaCovo(s, grado, out n, out x, out z, out _);
+
+    static bool TrovaCovo(Sonda s, int grado, out int n, out float x, out float z, out ulong ingresso)
     {
-        n = -1; x = z = 0f;
+        n = -1; x = z = 0f; ingresso = 0;
         s.Admin("tp 0 0");
         s.Attendi(() => Dist(s.X, s.Z, 0f, 0f) < 1f, 8);
         var p = s.ChiediAdmin($"covi trova {grado}", "covo: ")?.Split(", ");
-        return p is { Length: 3 } &&
+        return p is { Length: 4 } &&
                int.TryParse(p[0].Substring(2), out n) &&
                float.TryParse(p[1].Substring(2), System.Globalization.NumberStyles.Float, Inv, out x) &&
-               float.TryParse(p[2].Substring(2), System.Globalization.NumberStyles.Float, Inv, out z);
+               float.TryParse(p[2].Substring(2), System.Globalization.NumberStyles.Float, Inv, out z) &&
+               ulong.TryParse(p[3].Substring("ingresso ".Length), out ingresso);
     }
 
     static string FileCovi =>
         System.IO.Path.Combine(System.IO.Path.GetTempPath(), "precursori-prova-covi.txt");
 
-    public static bool ICovi(string token, string host, int port)
+    /// Entrare o uscire da un covo col comando del client: se il server lo
+    /// accetta.
+    static bool PortaDelCovo(Sonda s, ulong ingresso, DenAction cosa)
     {
-        Console.WriteLine("--- covi: Rari sulle isole intermedie, Epici al centro, il custode lascia il cristallo, bonus in zona nemica, si ripopolano");
+        s.Comando(131, CommandType.Den, MessagePack.MessagePackSerializer.Serialize(
+            new DenCommand { EntranceId = ingresso, Action = cosa }));
+        if (!s.Attendi(() => s.Esito(131) != null, 5)) return false;
+        bool ok = s.Esito(131).Success;
+        s.Attendi(() => false, 0.5);
+        return ok;
+    }
+
+    /// "covi dove": null se fuori, se no covo, fazione e metri dalla porta.
+    static (int Covo, int Fazione, float Lx, float Lz)? DoveNelCovo(Sonda s)
+    {
+        var r = s.ChiediAdmin("covi dove", "dentro: ");
+        if (r == null || r == "no") return null;
+        var p = r.Split(", ");
+        float F(string pezzo, string nome) =>
+            float.Parse(pezzo.Substring(nome.Length + 1), System.Globalization.NumberStyles.Float, Inv);
+        return (Campo(r, "covo"), Campo(r, "fazione"), F(p[2], "lx"), F(p[3], "lz"));
+    }
+
+    static string Riga((int Covo, int Fazione, float Lx, float Lz)? d) =>
+        d is { } v ? string.Create(Inv, $"dentro il covo {v.Covo}, copia della fazione {v.Fazione}, a ({v.Lx:F1}, {v.Lz:F1}) dalla porta") : "fuori";
+
+    public static bool ICovi(string token, string altroToken, string host, int port)
+    {
+        Console.WriteLine("--- covi: ingressi sul terreno, interni privati per fazione, muri, il primo custode abbattuto chiude le altre copie, bonus in zona nemica, si ripopolano");
 
         using var s = new Sonda(token, host, port);
-        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+        using var b = new Sonda(altroToken, host, port);
+        if (!s.AttendiPronta() || !b.AttendiPronta()) { Console.WriteLine("  FALLITA: le sonde non sono entrate in gioco"); return false; }
 
         bool ok = true;
         void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
         void Pausa(double secondi) => s.Attendi(() => false, secondi);
-        void Vai(float x, float z)
+        void Vai(Sonda q, float x, float z)
         {
-            s.Admin($"tp {x.ToString(Inv)} {z.ToString(Inv)}");
-            s.Attendi(() => Dist(s.X, s.Z, x, z) < 1f, 8);
+            q.Admin($"tp {x.ToString(Inv)} {z.ToString(Inv)}");
+            q.Attendi(() => Dist(q.X, q.Z, x, z) < 1f, 8);
         }
         void Segno(bool messo) => s.ChiediAdmin(messo ? "segnoprova si" : "segnoprova no", "segno di prova: ");
+        void Esci(Sonda q, ulong ingresso)
+        {
+            if (DoveNelCovo(q) == null) return;
+            q.Cammina(0f, -1f, 3);   // verso la porta, contro il muro
+            PortaDelCovo(q, ingresso, DenAction.Leave);
+        }
         int padroneDaTogliere = -1;
+        int fazioneB = -1;
+        ulong ingressoEp = 0, ingressoRa = 0;
 
         try
         {
@@ -16128,88 +16174,208 @@ static class Regole
             if (conto != "rari 2, epici 3, svuotati 0, spenti no")
                 Male("attesi 2 covi Rari e 3 Epici, tutti pieni");
 
-            if (!TrovaCovo(s, 3, out int ep, out float ex, out float ez) ||
-                !TrovaCovo(s, 2, out int ra, out float rx, out float rz))
+            if (!TrovaCovo(s, 3, out int ep, out float ex, out float ez, out ingressoEp) ||
+                !TrovaCovo(s, 2, out int ra, out float rx, out float rz, out ingressoRa))
             { Male("covi non trovati"); return false; }
-            string Stato(int n) => s.ChiediAdmin($"covi stato {n}", "covo: ");
+            string Stato(Sonda q, int n) => q.ChiediAdmin($"covi stato {n}", "covo: ");
 
-            var st = Stato(ep);
-            Console.WriteLine($"  covo Epico {ep} a ({ex:F0}, {ez:F0}): {st}");
+            // ---- Sul terreno solo l'ingresso ----
+            Vai(s, ex + 10f, ez);
+            if (!s.Attendi(() => s.Visto(ingressoEp) != null, 6)) Male("l'ingresso del covo Epico non si vede");
+            else if (s.Visto(ingressoEp) is var vi &&
+                     (vi.Type != EntityType.RootDenEntrance || (int)vi.Extra3 != 3 || vi.Extra1 != ep || vi.Extra0 != 0f))
+                Male($"l'ingresso arriva come {vi.Type}, grado {vi.Extra3}, numero {vi.Extra1}, riapre fra {vi.Extra0}");
+            var vicini = s.Mondo.Values.Where(e => e.Type is EntityType.RootWarden or EntityType.RootSentinel or EntityType.RootGuard &&
+                                                   Dist(e.X, e.Z, ex, ez) < 20f).ToList();
+            if (vicini.Count > 0) Male($"attorno all'ingresso non dovevano esserci Radicati del covo: {vicini.Count}");
+
+            // Da lontano non si entra.
+            if (PortaDelCovo(s, ingressoEp, DenAction.Enter)) Male("a 10 m dall'ingresso si e' entrati");
+
+            // ---- Entrare ----
+            Vai(s, ex + 2f, ez);
+            s.UltimoInterno = null;
+            bool entrato = PortaDelCovo(s, ingressoEp, DenAction.Enter);
+            var dove = DoveNelCovo(s);
+            var msg = s.UltimoInterno;
+            Console.WriteLine($"  entrata nel covo Epico {ep}: {(entrato ? "accettata" : "rifiutata")}, {Riga(dove)}, " +
+                              $"messaggio {(msg == null ? "nessuno" : $"dentro {msg.Inside}, stanze {msg.Rooms.Length}, porta ({msg.DoorX:F0}, {msg.DoorZ:F0})")}");
+            if (!entrato || dove is not { } d0 || d0.Covo != ep || d0.Fazione != 1 || Math.Abs(d0.Lx) > 0.5f || Math.Abs(d0.Lz) > 0.5f)
+                Male("da 2 m l'entrata doveva riuscire, alla porta della copia della propria fazione");
+            if (msg == null || !msg.Inside || msg.Rooms.Length != 3 || msg.Den != ep || msg.Grade != 3 || msg.Faction != 1 ||
+                Dist(msg.DoorX, msg.DoorZ, s.X, s.Z) > 1f || !msg.Rooms.Any(r => s.X >= r.MinX && s.X <= r.MaxX && s.Z >= r.MinZ && s.Z <= r.MaxZ))
+                Male("entrando doveva arrivare l'interno: tre stanze, la porta dove si e', covo, grado e fazione");
+            if (Dist(s.X, s.Z, 0f, 0f) < 900f) Male("l'interno doveva stare fuori dalla mappa delle isole");
+
+            // Dentro: il custode, col suo tipo e il grado; l'ingresso no.
+            var st = Stato(s, ep);
+            Console.WriteLine($"  dentro: {st}");
+            ulong custode = (ulong)Campo(st, "custodeid");
             if (Campo(st, "isola") != 3 /* isola centrale */ || Campo(st, "custode") != 1 ||
                 Campo(st, "piena") != 600 || Campo(st, "danno") != 30 ||
                 Campo(st, "guardie") != 4 || Campo(st, "gtipo") != (int)EntityType.RootSentinel ||
-                Campo(st, "gpiena") != 240 || Campo(st, "gdanno") != 27 || Campo(st, "caccia") != 0)
-                Male("il covo Epico doveva stare al centro, col custode da 600 e 30 e quattro sentinelle da 240 e 27, tranquilli");
-            var sr = Stato(ra);
-            Console.WriteLine($"  covo Raro {ra} a ({rx:F0}, {rz:F0}): {sr}");
+                Campo(st, "gpiena") != 240 || Campo(st, "gdanno") != 27 || Campo(st, "caccia") != 0 ||
+                Campo(st, "copie") != 1 || Campo(st, "dentro") != 1)
+                Male("il covo Epico doveva stare al centro, col custode da 600 e 30 e quattro sentinelle da 240 e 27, tranquilli, una copia e uno dentro");
+            if (!s.Attendi(() => s.Visto(custode) != null, 6)) Male("il custode non si vede");
+            else if (s.Visto(custode) is var v &&
+                     (v.Type != EntityType.RootWarden || (int)v.Extra1 != 600 || (int)v.Extra3 != 3))
+                Male($"il custode arriva come {v.Type}, vita piena {v.Extra1}, grado {v.Extra3}");
+            Pausa(1);
+            if (s.Vede(ingressoEp)) Male("da dentro si vedeva ancora l'ingresso sul terreno");
+
+            // ---- I muri ----
+            s.Cammina(1f, 0f, 3);
+            var muro = DoveNelCovo(s);
+            Console.WriteLine($"  tre secondi verso est: {Riga(muro)}");
+            if (muro is not { } m1 || m1.Lx > 6.05f || m1.Lx < 5f) Male("camminando verso est ci si doveva fermare al muro, a 6 m");
+            s.Cammina(0f, -1f, 2);
+            muro = DoveNelCovo(s);
+            if (muro is not { } m2 || m2.Lz < -1.55f) Male("camminando verso la porta ci si doveva fermare al muro");
+            s.Admin("tp 30 30");
+            Pausa(1);
+            muro = DoveNelCovo(s);
+            Console.WriteLine($"  teletrasporto fuori: {Riga(muro)}");
+            if (muro == null || Dist(s.X, s.Z, 30f, 30f) < 100f) Male("un teletrasporto non doveva far uscire dal covo");
+            s.Admin($"tp {(s.X + 0f).ToString(Inv)} {(s.Z + 20f).ToString(Inv)}");
+            Pausa(1);
+            muro = DoveNelCovo(s);
+            Console.WriteLine($"  salto di 20 m attraverso il muro: {Riga(muro)}");
+            if (muro is not { } m3 || m3.Lz > 9f) Male("un salto attraverso il muro doveva riportare indietro");
+
+            // Chi si avvicina alle guardie le fa muovere.
+            Segno(false);
+            s.Cammina(-1f, 0f, 1.2);   // al centro della stanza
+            s.Cammina(0f, 1f, 2);
+            bool caccia = s.Attendi(() => Campo(Stato(s, ep), "caccia") > 0, 4);
+            Console.WriteLine($"  verso il corridoio: {Riga(DoveNelCovo(s))}, caccia {(caccia ? "si" : "no")}");
+            if (!caccia) Male("avvicinandosi alla prima guardia il covo doveva attaccare");
+            Segno(true);
+
+            // ---- Uscire ----
+            s.Admin("sethp 1000");
+            s.UltimoInterno = null;
+            Esci(s, ingressoEp);
+            var fuori = DoveNelCovo(s);
+            Console.WriteLine($"  uscita dalla porta: {Riga(fuori)}, a {Dist(s.X, s.Z, ex, ez):F1} m dall'ingresso");
+            if (fuori != null || Dist(s.X, s.Z, ex, ez) > 3f || s.UltimoInterno is not { Inside: false })
+                Male("dalla porta si doveva uscire, accanto all'ingresso, col messaggio di uscita");
+            s.Admin("aterra rialza");
+            s.Admin("sethp 1000");
+
+            // ---- Due fazioni, due copie ----
+            var tb = Stato(b, ep);   // sul covo Epico: la copia che apre non conta per il Raro
+            fazioneB = Campo(tb, "tua");
+            b.Admin("setfaction 2");
+            b.Admin("sethp 1000");
+            b.Admin("clearinv");
+            s.Admin("covi matura");
+            Vai(s, rx + 2f, rz);
+            Vai(b, rx - 2f, rz);
+            bool ea = PortaDelCovo(s, ingressoRa, DenAction.Enter);
+            bool eb = PortaDelCovo(b, ingressoRa, DenAction.Enter);
+            var da = DoveNelCovo(s);
+            var db = DoveNelCovo(b);
+            Console.WriteLine($"  covo Raro {ra}: fazione 1 {Riga(da)}; fazione 2 {Riga(db)}");
+            if (!ea || !eb || da is not { Fazione: 1 } || db is not { Fazione: 2 } || da.Value.Covo != ra || db.Value.Covo != ra)
+                Male("le due fazioni dovevano entrare ognuna nella sua copia del covo Raro");
+            Pausa(2);
+            if (s.Vede(b.Id) || b.Vede(s.Id)) Male("dalle due copie le sonde si vedevano");
+            var sr = Stato(s, ra);
+            Console.WriteLine($"  {sr}");
+            if (Campo(sr, "copie") != 2 || Campo(sr, "dentro") != 2) Male("attese due copie aperte con uno dentro ciascuna");
             if (Campo(sr, "isola") != 2 /* isola intermedia */ || Campo(sr, "custode") != 1 ||
                 Campo(sr, "piena") != 300 || Campo(sr, "danno") != 20 ||
                 Campo(sr, "guardie") != 3 || Campo(sr, "gtipo") != (int)EntityType.RootGuard ||
                 Campo(sr, "gpiena") != 120 || Campo(sr, "gdanno") != 15)
                 Male("il covo Raro doveva stare su un'isola intermedia, col custode da 300 e 20 e tre guardie da 120 e 15");
 
-            // Il custode si vede, col suo tipo e il grado del covo.
-            ulong custode = (ulong)Campo(st, "custodeid");
-            Vai(ex + 12f, ez);
-            if (!s.Attendi(() => s.Visto(custode) != null, 6)) Male("il custode non si vede");
-            else if (s.Visto(custode) is var v &&
-                     (v.Type != EntityType.RootWarden || (int)v.Extra1 != 600 || (int)v.Extra3 != 3))
-                Male($"il custode arriva come {v.Type}, vita piena {v.Extra1}, grado {v.Extra3}");
+            // La fazione 2 abbatte per prima il suo custode: il cristallo e' suo,
+            // la copia della fazione 1 si chiude e chi c'era torna fuori.
+            s.UltimoInterno = null;
+            s.ChiediAdmin("contacristalli azzera", "cristalli a terra: ");   // aspettato: prima del colpo dell'altra sonda
+            s.ChiediAdmin("covi dado no", "covi: ");   // niente bonus, qualunque sia il padrone del settore
+            var vb = b.ChiediAdmin($"covi abbatti {ra}", "covo: ");
+            bool cacciata = s.Attendi(() => s.UltimoInterno is { Inside: false }, 4);
+            da = DoveNelCovo(s);
+            db = DoveNelCovo(b);
+            var sb = Stato(b, ra);
+            Console.WriteLine($"  la fazione 2 abbatte il custode: {vb}; fazione 1 {Riga(da)} " +
+                              $"(\"{s.UltimoInterno?.Text}\"), a {Dist(s.X, s.Z, rx, rz):F1} m dall'ingresso; fazione 2 {Riga(db)}");
+            Console.WriteLine($"  {sb}");
+            if (!cacciata || da != null || Dist(s.X, s.Z, rx, rz) > 3f || string.IsNullOrEmpty(s.UltimoInterno?.Text))
+                Male("abbattuto il custode dall'altra fazione, la sonda doveva tornare all'ingresso, con il perche'");
+            if (db == null || Campo(sb, "vinto") != 2 || Campo(sb, "copie") != 1 || Campo(sb, "custode") != 0 ||
+                Campo(sb, "fra") < 21590 || s.ContaCristalli() is var nc && nc != 1)
+                Male($"chi ha vinto doveva restare dentro, il covo svuotato per sei ore, vinto dalla fazione 2, una copia sola e un cristallo a terra (cristalli: {s.ContaCristalli()})");
 
-            // Chi si avvicina all'ingresso li fa muovere, come i Radicati delle vene.
-            Segno(false);
-            Vai(ex + 5f, ez);
-            bool caccia = s.Attendi(() => Campo(Stato(ep), "caccia") > 0, 4);
-            Console.WriteLine($"  a 5 m dall'ingresso: caccia {(caccia ? "si" : "no")}");
-            if (!caccia) Male("a 5 m dall'ingresso il covo doveva attaccare");
-            Segno(true);
-            Vai(ex + 45f, ez);
-            s.Admin("aterra rialza");
-            s.Admin("sethp 1000");
-            Pausa(2);
+            // Covo svuotato: la fazione 1 non rientra e legge quando si riapre;
+            // l'ingresso lo dice a tutti.
+            Vai(s, rx + 2f, rz);
+            int chat0; lock (s.Chat) chat0 = s.Chat.Count;
+            bool rientrata = PortaDelCovo(s, ingressoRa, DenAction.Enter);
+            string avviso; lock (s.Chat) avviso = s.Chat.Skip(chat0).FirstOrDefault(t => t.Contains("ripopola")) ?? "";
+            var vista = s.Visto(ingressoRa);
+            Console.WriteLine($"  la fazione 1 riprova: {(rientrata ? "entrata" : "rifiutata")}, \"{avviso}\", " +
+                              $"l'ingresso dice {vista?.Extra0:F0} s e vinto da {vista?.Extra2:F0}");
+            if (rientrata || avviso == "") Male("a covo svuotato la fazione 1 non doveva rientrare, e doveva leggere quando si ripopola");
+            if (vista == null || vista.Extra0 < 21000f || (int)vista.Extra2 != 2) Male("l'ingresso doveva dire fra quanto si riapre e chi l'ha svuotato");
 
-            // Abbattuto il custode in un settore senza stendardo: l'Epico a terra e
-            // basta, anche col dado che dice si; il covo e svuotato per sei ore.
-            s.Admin("contacristalli azzera");
-            s.ChiediAdmin("covi dado si", "covi: ");
-            var b = s.ChiediAdmin($"covi abbatti {ep}", "covo: ");
-            Pausa(1);
-            int mucchi = s.ContaCristalli();
-            st = Stato(ep);
-            Console.WriteLine($"  custode abbattuto in un settore libero: {b}; mucchi a terra {mucchi}");
-            Console.WriteLine($"  covo svuotato: {st}");
-            if (b != "abbattuto, grado 3, quanti 1, bonus 0, nemica 0" || mucchi != 1)
-                Male("fuori dalla zona nemica il custode doveva lasciare un Epico e basta");
-            if (Campo(st, "custode") != 0 || Campo(st, "fra") < 21590 || Campo(st, "fra") > 21600)
-                Male("abbattuto il custode, il covo doveva ripopolarsi fra sei ore");
-            if (s.ChiediAdmin("covi", "covi: ") != "rari 2, epici 3, svuotati 1, spenti no")
-                Male("atteso un covo svuotato");
+            // Chi ha vinto esce e rientra nella sua copia, ancora aperta.
+            Esci(b, ingressoRa);
+            bool rb = PortaDelCovo(b, ingressoRa, DenAction.Enter);
+            Console.WriteLine($"  la fazione 2 esce e rientra: {(rb ? "entrata" : "rifiutata")}, {Riga(DoveNelCovo(b))}");
+            if (!rb) Male("chi ha vinto doveva poter rientrare nella sua copia finche' e' aperta");
+            Esci(b, ingressoRa);
 
-            // A covo svuotato le guardie abbattute aspettano il ripopolamento.
-            var u = s.ChiediAdmin($"covi uccidi {ep}", "covo: ");
-            st = Stato(ep);
-            Console.WriteLine($"  {u}: {st}");
-            if (Campo(st, "guardie") != 0 || Campo(st, "gfra") != -1)
-                Male("le guardie di un covo svuotato dovevano aspettare il ripopolamento");
+            // Il cristallo lasciato dentro non si perde: chiusa la copia vuota, e'
+            // all'ingresso.
+            Vai(b, rx + 30f, rz);
+            b.Attendi(() => false, 32);
+            var aTerra = b.ChiediAdmin($"covi stato {ra}", "covo: ");
+            Vai(b, rx + 4f, rz);
+            bool visto = b.Attendi(() => b.Mondo.Values.Any(e => e.Type == EntityType.DroppedItem && Dist(e.X, e.Z, rx, rz) < 4f), 4);
+            Console.WriteLine($"  trenta secondi dopo: copie {Campo(aTerra, "copie")}; cristallo all'ingresso {(visto ? "si" : "no")}");
+            if (Campo(aTerra, "copie") != 0 || !visto) Male("la copia vuota doveva chiudersi e il cristallo rimasto dentro uscire all'ingresso");
 
-            // Sei ore di server acceso dopo, il covo e di nuovo pieno.
+            // Sei ore di server acceso dopo, il covo e' di nuovo pieno.
             s.Admin("orologio avanti 21000");
             Pausa(2);
-            if (Campo(Stato(ep), "custode") != 0) Male("dopo meno di sei ore il covo doveva essere ancora vuoto");
+            if (Campo(Stato(s, ra), "fra") == 0) Male("dopo meno di sei ore il covo doveva essere ancora vuoto");
             s.Admin("orologio avanti 700");
             Pausa(2);
-            st = Stato(ep);
-            Console.WriteLine($"  sei ore dopo: {st}");
-            if (Campo(st, "custode") != 1 || Campo(st, "vita") != 600 || Campo(st, "guardie") != 4 || Campo(st, "fra") != 0)
-                Male("dopo sei ore il covo doveva tornare pieno, custode e guardie");
+            sr = Stato(s, ra);
+            Console.WriteLine($"  sei ore dopo: {sr}");
+            if (Campo(sr, "custode") != 1 || Campo(sr, "vita") != 300 || Campo(sr, "guardie") != 3 ||
+                Campo(sr, "fra") != 0 || Campo(sr, "vinto") != 0)
+                Male("dopo sei ore il covo doveva tornare pieno, custode e guardie, e nessuno l'ha vinto");
 
             // Col custode in piedi una guardia abbattuta torna fra dieci minuti.
             s.ChiediAdmin($"covi uccidi {ra}", "covo: ");
-            sr = Stato(ra);
+            sr = Stato(s, ra);
             Console.WriteLine($"  guardie abbattute col custode in piedi: {sr}");
             if (Campo(sr, "guardie") != 0 || Campo(sr, "gfra") < 590 || Campo(sr, "gfra") > 600)
                 Male("col custode in piedi le guardie dovevano tornare fra dieci minuti");
             s.Admin("covi matura");
+
+            // Scollegarsi dentro: si rientra all'ingresso, fuori.
+            Vai(b, rx - 2f, rz);
+            PortaDelCovo(b, ingressoRa, DenAction.Enter);
+            bool dentroB = DoveNelCovo(b) != null;
+            b.Dispose();
+            Pausa(2);
+            using (var b2 = new Sonda(altroToken, host, port))
+            {
+                b2.AttendiPronta();
+                b2.Attendi(() => b2.Vista, 5);
+                var db2 = DoveNelCovo(b2);
+                Console.WriteLine($"  scollegata dentro e ricollegata: {Riga(db2)}, a {Dist(b2.X, b2.Z, rx, rz):F1} m dall'ingresso");
+                if (!dentroB || db2 != null || Dist(b2.X, b2.Z, rx, rz) > 3f)
+                    Male("chi si scollega dentro un covo doveva ritrovarsi all'ingresso, fuori");
+                if (fazioneB > 0) b2.Admin($"setfaction {fazioneB}");
+                b2.Admin("tp 30 30");
+                b2.Attendi(() => false, 1);
+            }
 
             // Forza secondo la terra, come i Radicati delle vene.
             s.Admin("setvitality 0.4");
@@ -16217,7 +16383,7 @@ static class Regole
             s.ChiediAdmin($"covi abbatti {ep}", "covo: ");
             s.Admin("covi matura");
             Pausa(1);
-            st = Stato(ep);
+            st = Stato(s, ep);
             Console.WriteLine($"  terra a 0.4: {st}");
             if (Campo(st, "piena") != 420 || Campo(st, "danno") != 21 || Campo(st, "gpiena") != 168 || Campo(st, "gdanno") != 19)
                 Male("con la terra a 0.4 attesi il custode da 420 e 21 e le sentinelle da 168 e 19");
@@ -16226,9 +16392,10 @@ static class Regole
             s.ChiediAdmin($"covi abbatti {ep}", "covo: ");
             s.Admin("covi matura");
 
-            // Zona nemica: il covo Raro nel settore di un'altra fazione. Col dado
-            // che dice si, anche un Comune; col dado che dice no, solo il Raro.
-            int mia = Campo(sr, "tua");
+            // Zona nemica: l'ingresso del covo Raro nel settore di un'altra
+            // fazione. Col dado che dice si, anche un Comune; col dado che dice
+            // no, solo il Raro.
+            int mia = Campo(Stato(s, ra), "tua");
             int altra = mia % 4 + 1;
             padroneDaTogliere = ra;
             Console.WriteLine($"  {s.ChiediAdmin($"covi padrone {ra} {altra}", "covo: ")} (la sonda e' della fazione {mia})");
@@ -16267,11 +16434,12 @@ static class Regole
             Pausa(0.5);
         }
 
-        if (ok) Console.WriteLine("  OK: i covi stanno dove devono, il custode lascia il cristallo del covo, il bonus vale solo in zona nemica, e si ripopolano dopo sei ore");
+        if (ok) Console.WriteLine("  OK: sul terreno solo l'ingresso; dentro una copia per fazione che le altre non vedono, coi muri; il primo custode abbattuto chiude le altre copie; il cristallo non si perde; bonus in zona nemica; sei ore per ripopolarsi");
         return ok;
     }
 
-    /// Prima del riavvio: un covo Epico svuotato e le guardie di un Raro a terra.
+    /// Prima del riavvio: un covo Epico svuotato dalla fazione della sonda, e
+    /// la sonda dentro la copia del covo Raro (A9m2).
     public static bool CoviPrepara(string token, string host, int port)
     {
         using var s = new Sonda(token, host, port);
@@ -16279,20 +16447,26 @@ static class Regole
         s.Admin("covi torna");
         s.Admin("covi matura");
         s.Admin("segnoprova si");
-        if (!TrovaCovo(s, 3, out int ep, out float ex, out float ez) || !TrovaCovo(s, 2, out int ra, out _, out _))
+        if (!TrovaCovo(s, 3, out int ep, out float ex, out float ez) ||
+            !TrovaCovo(s, 2, out int ra, out float rx, out float rz, out ulong ingresso))
         { Console.WriteLine("  FALLITA: covi non trovati"); return false; }
         var b = s.ChiediAdmin($"covi abbatti {ep}", "covo: ");
-        s.ChiediAdmin($"covi uccidi {ra}", "covo: ");
-        s.Admin("tp 30 30");
-        s.Attendi(() => false, 7);   // un salvataggio passa (ogni 5 secondi)
+        s.Admin($"tp {(rx + 2f).ToString(Inv)} {rz.ToString(Inv)}");
+        s.Attendi(() => Dist(s.X, s.Z, rx + 2f, rz) < 1f, 8);
+        bool entrata = PortaDelCovo(s, ingresso, DenAction.Enter);
+        s.Attendi(() => false, 7);   // un salvataggio passa (ogni 5 secondi), con la sonda dentro
         var st = s.ChiediAdmin($"covi stato {ep}", "covo: ");
         var sr = s.ChiediAdmin($"covi stato {ra}", "covo: ");
-        System.IO.File.WriteAllText(FileCovi, string.Create(Inv, $"{ep};{ex:F2};{ez:F2};{ra}"));
-        Console.WriteLine($"  covi prima del riavvio: {b}; Epico {ep}: {st}; Raro {ra}: {sr}");
-        // Le prove di persistenza dopo questa girano senza covi.
+        int fazione = Campo(st, "tua");
+        System.IO.File.WriteAllText(FileCovi, string.Create(Inv, $"{ep};{ex:F2};{ez:F2};{ra};{fazione}"));
+        Console.WriteLine($"  covi prima del riavvio: {b}; Epico {ep}: {st}; dentro il Raro {ra}: {(entrata ? "si" : "no")}, {sr}");
+        bool ok = st != null && Campo(st, "custode") == 0 && Campo(st, "vinto") == fazione && entrata &&
+                  Campo(sr, "dentro") == 1;
+        // Le prove di persistenza dopo questa girano senza covi: chi e' dentro
+        // esce con loro.
         s.Admin("covi via");
         s.Attendi(() => false, 0.5);
-        return st != null && Campo(st, "custode") == 0 && sr != null && Campo(sr, "guardie") == 0;
+        return ok;
     }
 
     public static bool CoviVerifica(string token, string host, int port)
@@ -16302,8 +16476,9 @@ static class Regole
         try
         {
             var p = System.IO.File.ReadAllText(FileCovi).Split(';');
-            int ep = int.Parse(p[0]), ra = int.Parse(p[3]);
+            int ep = int.Parse(p[0]), ra = int.Parse(p[3]), fazione = int.Parse(p[4]);
             float ex = float.Parse(p[1], Inv), ez = float.Parse(p[2], Inv);
+            s.Admin("covi torna");
             if (!TrovaCovo(s, 3, out int n, out float x, out float z))
             { Console.WriteLine("  FALLITA: covi non trovati dopo il riavvio"); return false; }
             var st = s.ChiediAdmin($"covi stato {ep}", "covo: ");
@@ -16313,11 +16488,12 @@ static class Regole
             if (n != ep || Dist(x, z, ex, ez) > 0.05f)
             { Console.WriteLine($"  FALLITA: il covo Epico doveva restare il {ep} a ({ex:F2}, {ez:F2})"); ok = false; }
             int fra = Campo(st, "fra");
-            if (Campo(st, "custode") != 0 || fra < 21000 || fra > 21600)
-            { Console.WriteLine("  FALLITA: il covo svuotato doveva restare svuotato, col tempo che gli mancava"); ok = false; }
-            int gfra = Campo(sr, "gfra");
-            if (Campo(sr, "guardie") != 0 || gfra < 500 || gfra > 600)
-            { Console.WriteLine("  FALLITA: le guardie cadute del covo Raro dovevano restare cadute, col tempo che gli mancava"); ok = false; }
+            if (Campo(st, "custode") != 0 || fra < 21000 || fra > 21600 || Campo(st, "vinto") != fazione)
+            { Console.WriteLine("  FALLITA: il covo svuotato doveva restare svuotato, col tempo che gli mancava e chi l'ha vinto"); ok = false; }
+            // La copia del Raro non si salva: dopo il riavvio e' nuova, piena, e
+            // nessuno e' dentro.
+            if (Campo(sr, "custode") != 1 || Campo(sr, "guardie") != 3 || Campo(sr, "dentro") != 0)
+            { Console.WriteLine("  FALLITA: dopo il riavvio la copia del covo Raro doveva essere nuova, piena e vuota"); ok = false; }
             return ok;
         }
         finally
