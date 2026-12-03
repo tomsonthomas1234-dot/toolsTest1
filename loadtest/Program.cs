@@ -176,7 +176,7 @@ if (modoRegole)
         ("vene di cristallo",       () => Regole.VeneDiCristallo(tokens[1], host, port)),
         ("radicati",                () => Regole.IRadicati(tokens[1], host, port)),
         ("villaggi",                () => Regole.IVillaggi(tokens[1], tokens[0], host, port)),
-        ("covi",                    () => Regole.ICovi(tokens[1], host, port)),
+        ("covi",                    () => Regole.ICovi(tokens[1], tokens[0], host, port)),
         ("quest comuni",            () => Regole.QuestComuni(tokens[1], tokens[0], host, port)),
         ("quest rare",              () => Regole.QuestRare(tokens[1], tokens[0], host, port)),
         ("belva forte",             () => Regole.BelvaForte(tokens[1], tokens[0], host, port)),
