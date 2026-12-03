@@ -4648,6 +4648,24 @@ static class Regole
         int semineIniziali = (int)orto.Extra2;
         Console.WriteLine($"  orto creato: semine {semineIniziali}");
 
+        // A10: un orto a riposo non rende. La quota alla fazione va a zero, cosi'
+        // un raccolto sbagliato resterebbe nell'orto, dove la sonda lo vede,
+        // invece di finire a caso nel granaio.
+        s.Comando(120, CommandType.SetSplit, MessagePack.MessagePackSerializer.Serialize(
+            new SetSplitCommand { EntityId = orto.EntityId, FactionPercent = 0 }));
+        if (!s.Attendi(() => { var o = s.PiuVicina(EntityType.FarmPlot, OX, OZ); return o != null && (int)o.Extra3 == 0; }, 8))
+        { Console.WriteLine("  FALLITA: la quota alla fazione dell'orto non e' scesa a zero"); return false; }
+        for (int i = 0; i < 3; i++)
+        {
+            s.Admin("produci");
+            s.Attendi(() => false, 1.0);
+        }
+        var riposo = s.PiuVicina(EntityType.FarmPlot, OX, OZ);
+        int resoARiposo = riposo != null ? (int)riposo.Extra1 : -1;
+        Console.WriteLine($"  a riposo, dopo tre giri di produzione: raccolti {resoARiposo} (atteso 0)");
+        if (semineIniziali == 0 && resoARiposo != 0)
+        { Console.WriteLine("  FALLITA: un orto senza semina ha prodotto"); return false; }
+
         s.Admin("give Crop 4");
         if (!s.Attendi(() => s.Quanti(ItemType.Crop) == 4, 10))
         { Console.WriteLine("  FALLITA: non ho ottenuto i raccolti da seminare"); return false; }
@@ -4655,28 +4673,43 @@ static class Regole
         // Semina: il gather su un orto a riposo semina invece di raccogliere.
         s.Raccogli(orto.EntityId);
 
+        // Un orto rimasto a riposo ha il tempo gia' scaduto: appena seminato
+        // rende subito, al tick dopo, e una semina si trasforma in raccolto.
+        // Per questo si contano le semine piu' il raccolto maturo.
         bool seminato = s.Attendi(() =>
         {
             var o = s.PiuVicina(EntityType.FarmPlot, OX, OZ);
-            return o != null && (int)o.Extra2 >= 4;
+            return o != null && (int)o.Extra2 + (int)o.Extra1 >= 4;
         }, 15);
 
         var dopo = s.PiuVicina(EntityType.FarmPlot, OX, OZ);
-        int semineDopo = dopo != null ? (int)dopo.Extra2 : -1;
+        int semineDopo = dopo != null ? (int)dopo.Extra2 + (int)dopo.Extra1 : -1;
         int raccoltiRimasti = s.Quanti(ItemType.Crop);
 
-        Console.WriteLine($"  dopo la semina: semine {semineDopo}, raccolti in zaino {raccoltiRimasti}");
+        Console.WriteLine($"  dopo la semina: semine {(dopo != null ? (int)dopo.Extra2 : -1)} e raccolti maturi {(dopo != null ? (int)dopo.Extra1 : -1)}, raccolti in zaino {raccoltiRimasti}");
 
         bool semineSalite = semineDopo >= 4;
         bool raccoltiSpesi = raccoltiRimasti == 0;
 
-        if (seminato && semineSalite && raccoltiSpesi)
+        // Seminato, invece, rende: un raccolto al giro, che costa una semina.
+        // E' anche la controprova che il "produci" di sopra funzionava.
+        s.Admin("produci");
+        bool rende = s.Attendi(() =>
         {
-            Console.WriteLine("  OK: i raccolti sono finiti sottoterra e il campo e' seminato");
+            var o = s.PiuVicina(EntityType.FarmPlot, OX, OZ);
+            return o != null && (int)o.Extra1 >= 1 && (int)o.Extra2 == semineDopo - 1;
+        }, 8);
+        var reso = s.PiuVicina(EntityType.FarmPlot, OX, OZ);
+        Console.WriteLine($"  seminato, dopo un giro: raccolti {(reso != null ? (int)reso.Extra1 : -1)}, semine {(reso != null ? (int)reso.Extra2 : -1)}");
+
+        if (seminato && semineSalite && raccoltiSpesi && rende)
+        {
+            Console.WriteLine("  OK: a riposo non rende, seminato si' e consuma una semina");
             return true;
         }
         if (!semineSalite)  Console.WriteLine("  FALLITA: le semine non sono aumentate");
         if (!raccoltiSpesi) Console.WriteLine("  FALLITA: i raccolti non sono stati consumati");
+        if (!rende)         Console.WriteLine("  FALLITA: l'orto seminato non ha reso, o non ha consumato una semina");
         return false;
     }
 
