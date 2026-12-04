@@ -9297,6 +9297,97 @@ static class Regole
         return ok;
     }
 
+    // ---- i Doni tolti per inattivita' (T3c) ---------------------------------------
+    //
+    // A prende il Bastone del Vento ed esce. Dopo un giorno di server acceso
+    // (fatto passare col comando admin) e' ancora suo; dopo quindici, col dado
+    // fissato su "distrutto", torna libero e a B arriva "distrutto". B lo
+    // riottiene. A rientra: il Bastone non c'e' piu' nel suo zaino, anche se
+    // ora e' di B, e nel suo registro c'e' la voce "sei stato via troppo".
+    public static bool DoniTolti(string tokenA, string tokenB, string host, int port)
+    {
+        Console.WriteLine("--- doni tolti per inattivita': 14 giorni senza entrare e il Dono si perde");
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+        const uint Bastone = 7;
+        static int Eventi(Sonda s, WorldEventKind k) { lock (s.Registro) return s.Registro.Count(e => e.Kind == k); }
+        static int Bastoni(Sonda s) { lock (s.Zaino) return s.Zaino.TryGetValue((ItemType.Staff, 0), out var n) ? n : 0; }
+        static UniqueInfo Voce(Sonda s, uint id) => s.Doni?.Uniques?.FirstOrDefault(u => u.Id == id);
+
+        using var b = new Sonda(tokenB, host, port);
+        if (!b.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda B non e' entrata in gioco"); return false; }
+        bool Aspetta(Func<bool> cosa, double secondi) => b.Attendi(cosa, secondi);
+        void Pausa(double secondi) => Aspetta(() => false, secondi);
+        string Stato() => b.ChiediAdmin($"unico stato {Bastone}", "unico: ") ?? "(nessuna risposta)";
+
+        b.Admin("clearinv");
+        Pausa(0.6);
+        if (Stato() != "libero") { Male($"il Bastone del Vento deve essere libero all'inizio: '{Stato()}'"); return false; }
+
+        // 1. A prende il Bastone ed esce.
+        using (var a = new Sonda(tokenA, host, port))
+        {
+            if (!a.AttendiPronta()) { Male("la sonda A non e' entrata in gioco"); return false; }
+            a.Admin("clearinv");
+            a.Attendi(() => false, 0.6);
+            var dato = a.ChiediAdmin($"unico dai {Bastone}", "unico: ");
+            a.Attendi(() => Bastoni(a) > 0, 3);
+            Console.WriteLine($"  A prende il Bastone: '{dato}', bastoni nello zaino {Bastoni(a)}, registro '{Stato()}'");
+            if (dato == null || !dato.StartsWith($"{Bastone} ") || Bastoni(a) != 1) { Male("A doveva avere il Bastone del Vento"); return false; }
+        }
+        Pausa(1.5);
+        string diA = Stato();
+
+        // 2. un giorno dopo e' ancora di A.
+        b.ChiediAdmin("unico dadoinattivo distrutto", "unico: ");
+        string unGiorno = b.ChiediAdmin($"unico invecchia {Bastone} 1", "unico: ");
+        Console.WriteLine($"  A fuori da un giorno: '{unGiorno}', registro '{Stato()}'");
+        if (!Stato().StartsWith("di ")) Male("dopo un giorno il Bastone doveva restare di A");
+
+        // 3. quindici giorni dopo: distrutto, libero, l'avviso arriva a B.
+        int distruttiB = Eventi(b, WorldEventKind.UniqueDestroyed);
+        string quindici = b.ChiediAdmin($"unico invecchia {Bastone} 14", "unico: ");
+        bool avviso = Aspetta(() => Eventi(b, WorldEventKind.UniqueDestroyed) > distruttiB, 3);
+        Console.WriteLine($"  A fuori da quindici giorni: '{quindici}', registro '{Stato()}', avviso a B {(avviso ? "arrivato" : "no")}");
+        if (Stato() != "libero") Male("dopo quattordici giorni senza entrare il Bastone doveva tornare libero");
+        if (!avviso) Male("a B doveva arrivare l'avviso 'distrutto'");
+
+        // 4. B lo riottiene.
+        var ridato = b.ChiediAdmin($"unico dai {Bastone}", "unico: ");
+        bool suoB = Aspetta(() => Bastoni(b) == 1 && Voce(b, Bastone)?.Yours == true, 3);
+        Console.WriteLine($"  B lo riottiene: '{ridato}', registro '{Stato()}'");
+        if (!suoB) Male("B doveva poter riottenere il Bastone");
+        string diB = Stato();
+
+        // 5. A rientra: niente Bastone, la voce nel registro; B lo tiene.
+        using (var a = new Sonda(tokenA, host, port))
+        {
+            if (!a.AttendiPronta()) Male("la sonda A non e' rientrata");
+            else
+            {
+                bool voce = a.Attendi(() => { lock (a.Registro) return a.Registro.Any(v => v.Kind == WorldEventKind.UniqueDestroyed
+                                                                         && v.Text != null && v.Text.Contains("via troppo")); }, 5);
+                a.Attendi(() => a.Doni != null, 3);
+                string testo; lock (a.Registro) testo = a.Registro.LastOrDefault(v => v.Kind == WorldEventKind.UniqueDestroyed)?.Text ?? "(nessuna)";
+                Console.WriteLine($"  A rientra: bastoni nello zaino {Bastoni(a)}, suo per lo stato {Voce(a, Bastone)?.Yours}, voce '{testo}'");
+                if (Bastoni(a) != 0) Male("rientrando A non doveva piu' avere il Bastone");
+                if (Voce(a, Bastone)?.Yours == true) Male("per A il Bastone non doveva risultare suo");
+                if (!voce) Male("nel registro di A doveva esserci la voce del Dono perso stando via");
+                if (Stato() != diB) Male($"il rientro di A non doveva toccare il Bastone di B: '{Stato()}'");
+            }
+        }
+        Pausa(1.0);
+        Console.WriteLine($"  (prima di A: '{diA}')");
+
+        // Pulizia.
+        b.ChiediAdmin("unico dadoinattivo caso", "unico: ");
+        b.Admin("clearinv");
+        Pausa(0.6);
+        if (Stato() != "libero") Male($"dopo la pulizia il Bastone deve essere libero: '{Stato()}'");
+        if (ok) Console.WriteLine("  OK: chi non entra per 14 giorni perde il Dono, e al rientro non lo ritrova");
+        return ok;
+    }
+
     // ---- le abilita uniche nello stato dei Doni (A14o2) --------------------------
     //
     // Lo stesso messaggio UniquesState porta, con la chiave 1, le sei abilita

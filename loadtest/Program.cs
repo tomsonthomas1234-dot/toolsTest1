@@ -235,6 +235,7 @@ if (modoRegole)
         ("abilita dei doni",        () => Regole.AbilitaDeiDoni(tokens[1], tokens[0], tokens[4], host, port)),
         ("un solo dono",            () => Regole.UnSoloDono(tokens[1], tokens[0], host, port)),
         ("stato dei doni",          () => Regole.StatoDeiDoni(tokens[1], tokens[0], host, port)),
+        ("doni tolti",              () => Regole.DoniTolti(tokens[1], tokens[0], host, port)),
         ("abilita uniche",          () => Regole.AbilitaUniche(tokens[1], tokens[0], tokens[4], host, port)),
         ("stato delle uniche",      () => Regole.StatoDelleUniche(tokens[1], tokens[0], host, port)),
         ("effetti delle uniche",    () => Regole.UnicheA14o3(tokens[1], tokens[0], tokens[4], host, port)),
