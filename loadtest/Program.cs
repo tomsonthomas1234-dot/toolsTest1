@@ -210,6 +210,9 @@ if (modoRegole)
         ("tiro nuovo",              () => Regole.TiroNuovo(tokens[4], host, port)),
         ("doni di torak",           () => Regole.DoniDiTorak(tokens[4], tokens[1], host, port)),
         ("conti nuovi",             () => Regole.ContiNuovi(tokens[4], tokens[0], host, port)),
+        // Dopo le prove che lasciano cicatrici: la riparazione riuscita le
+        // cancella tutte (T3b).
+        ("cicatrici e riparazione", () => Regole.CicatriciERiparazione(tokens[1], tokens[0], host, port)),
         // Dopo il santuario: controlla anche che i suoi riti siano nel resoconto.
         ("resoconto del mondo",     () => Regole.ResocontoDelMondo(tokens[4], host, port)),
         ("persistenza al rientro",  () => Regole.PersistenzaAlRientro(tokens[3], host, port)),
