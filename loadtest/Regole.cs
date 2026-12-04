@@ -17130,6 +17130,176 @@ static class Regole
         return ok;
     }
 
+    // ---- i Doni di Torak ai Radicati (T3e2) -------------------------------------
+    //
+    // Decisione di Tommaso (domande-aperte.md, sezione 1 e T3e): un Dono a
+    // terra da 10 minuti passa ai Radicati, ma solo in un covo di grado
+    // massimo, con uno stato suo nel registro e un avviso a tutti col nome. La
+    // stessa strada per la meta' "ai Radicati" dei Doni tolti per inattivita'
+    // (T3c). Da li' non si riottiene col rituale ne' con "unico dai"; il custode
+    // lo lascia quando cade. Due Doni del catalogo che le altre prove non
+    // usano; la prova sta in fondo, e i Doni restano ai Radicati (a terra nel
+    // covo) fino al giro dopo.
+
+    public static bool DoniAiRadicati(string tokenA, string tokenB, string host, int port)
+    {
+        Console.WriteLine("--- doni ai radicati: un Dono a terra da 10 minuti o tolto per inattivita' va nel covo di grado massimo, con l'avviso");
+
+        using var s = new Sonda(tokenA, host, port);
+        var o = new Sonda(tokenB, host, port);
+        if (!s.AttendiPronta() || !o.AttendiPronta())
+        { Console.WriteLine("  FALLITA: le sonde non sono entrate in gioco"); o.Dispose(); return false; }
+
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+        bool oViva = true;
+        bool Aspetta(Func<bool> cosa, double secondi) => s.Attendi(() => { if (oViva) o.Poll(); return cosa(); }, secondi);
+        void Pausa(double secondi) => Aspetta(() => false, secondi);
+        static int Avvisi(Sonda x) { lock (x.Registro) return x.Registro.Count(e => e.Kind == WorldEventKind.UniqueTakenByRooted); }
+        static string UltimoAvviso(Sonda x) { lock (x.Registro) return x.Registro.LastOrDefault(e => e.Kind == WorldEventKind.UniqueTakenByRooted)?.Text ?? "(nessuno)"; }
+        string Stato(uint id) => s.ChiediAdmin($"unico stato {id}", "unico: ") ?? "(nessuna risposta)";
+        // Le voci di un covo (tipo:sottotipo:quanti:usura).
+        string[] Voci(int n)
+        {
+            var r = s.ChiediAdmin($"covi bottino {n}", "bottino: ") ?? "";
+            int i = r.IndexOf("voci ", StringComparison.Ordinal);
+            return i < 0 ? Array.Empty<string>() : r.Substring(i + 5).Split(';', StringSplitOptions.RemoveEmptyEntries);
+        }
+        // Un Dono preciso a chi lo chiede: il primo libero fra quelli dati.
+        (uint Id, string Nome) Prendi(Sonda chi, params uint[] ids)
+        {
+            foreach (var id in ids)
+            {
+                var r = chi.ChiediAdmin($"unico dai {id}", "unico: ");
+                if (r != null && r.StartsWith(id + " ")) return (id, r.Substring(r.IndexOf(' ') + 1));
+            }
+            return (0, "");
+        }
+        const float MX = 350f, MZ = -250f;
+        const int Pre = 2;   // un covo dell'Epico, fatto del Precursore qui
+
+        try
+        {
+            s.Admin("covi torna");
+            s.Admin("covi matura");
+            s.Admin("setfaction 1");
+            s.Admin("sethp 1000");
+            s.Admin("clearinv");
+            o.Admin("clearinv");
+            s.ChiediAdmin("segnoprova si", "segno di prova: ");
+            s.Admin($"tp {MX.ToString(Inv)} {MZ.ToString(Inv)}");
+            Aspetta(() => Dist(s.X, s.Z, MX, MZ) < 3f, 8);
+            // Via la roba lasciata qui da altre prove, poi bottini vuoti.
+            s.ChiediAdmin("robaterra invecchia 100000", "robaterra: ");
+            s.ChiediAdmin("covi bottino svuota", "bottino: ");
+
+            // Un solo covo di grado massimo: il covo 2, fatto del Precursore.
+            s.ChiediAdmin("covi precursore via", "covi: ");
+            var mp = LeggiMessi(s.ChiediAdmin($"covi precursore forza {Pre}", "covi: "));
+            var sp = s.ChiediAdmin($"covi stato {Pre}", "covo: ") ?? "";
+            Console.WriteLine($"  covo {Pre} del Precursore: messi {mp.Messi}; {sp}");
+            if (mp.Messi != 1 || Campo(sp, "grado") != 4) { Male($"il covo {Pre} doveva diventare del Precursore"); return false; }
+
+            // ---- 1. Un Dono buttato: dopo 10 minuti ai Radicati ----
+            var (dono, nome) = Prendi(s, 16, 15, 14, 13);
+            if (dono == 0) { Male("nessuno dei Doni 13-16 era libero"); return false; }
+            s.Attendi(() => s.Istanze.Values.Any(i => i.Tipo != ItemType.None), 3);
+            var butta = s.ChiediAdmin("unico butta", "unico: ") ?? "";
+            var pezzi = butta.Split(' ');
+            ulong aTerra = butta.StartsWith("a terra ") && pezzi.Length >= 3 && ulong.TryParse(pezzi[2], out var et) ? et : 0;
+            bool visto = Aspetta(() => aTerra != 0 && s.Vede(aTerra), 5);
+            Console.WriteLine($"  A prende {dono} {nome} e lo butta: '{butta}', a terra {(visto ? "si" : "no")}, registro '{Stato(dono)}'");
+            if (!visto) { Male("il Dono doveva essere a terra"); return false; }
+
+            int as0 = Avvisi(s), ao0 = Avvisi(o);
+            var r1 = s.ChiediAdmin("robaterra invecchia 570", "robaterra: ") ?? "";
+            bool ancora = s.Vede(aTerra);
+            string stato1 = Stato(dono);
+            var r2 = s.ChiediAdmin("robaterra invecchia 40", "robaterra: ") ?? "";
+            bool sparito = Aspetta(() => !s.Vede(aTerra), 5);
+            bool avvisati = Aspetta(() => Avvisi(s) > as0 && Avvisi(o) > ao0, 5);
+            string stato2 = Stato(dono);
+            var voci = Voci(Pre);
+            string altrove = string.Join(" ", Enumerable.Range(0, 5).Where(n => n != Pre).SelectMany(n => Voci(n)));
+            Console.WriteLine($"  dopo 9 minuti e mezzo: {r1}, a terra {(ancora ? "si" : "no")}, '{stato1}'; dopo 10: {r2}, sparito {(sparito ? "si" : "no")}, '{stato2}'");
+            Console.WriteLine($"  avviso a tutte e due {(avvisati ? "si" : "no")}: \"{UltimoAvviso(o)}\"; covo {Pre}: {string.Join(" ", voci)}; altri covi: '{altrove}'");
+            if (Campo(r1, "passati") != 0 || !ancora || !stato1.StartsWith("di ")) Male("prima dei 10 minuti il Dono doveva restare a terra, di A");
+            if (Campo(r2, "passati") != 1 || !sparito) Male("dopo 10 minuti il Dono doveva sparire da terra");
+            if (!stato2.StartsWith("radicati")) Male($"nel registro il Dono doveva essere dei Radicati: '{stato2}'");
+            if (!avvisati) Male("l'avviso UniqueTakenByRooted doveva arrivare a tutte e due le sonde");
+            else if (!UltimoAvviso(o).Contains(nome) || UltimoAvviso(o) != UltimoAvviso(s)) Male("l'avviso doveva dire il nome del Dono, uguale per tutti");
+            if (voci.Length != 1 || altrove != "") Male($"il Dono doveva finire solo nel bottino del covo {Pre}, quello di grado massimo");
+
+            // Dai Radicati non si riottiene col comando.
+            var ridato = o.ChiediAdmin($"unico dai {dono}", "unico: ");
+            Console.WriteLine($"  B chiede 'unico dai {dono}': '{ridato}'");
+            if (ridato != "nessuno") Male("un Dono dei Radicati non si doveva riottenere con 'unico dai'");
+
+            // ---- 2. Tolto per inattivita', col dado sui Radicati ----
+            uint dono2 = 0; string nome2 = "";
+            o.Admin("clearinv");
+            Pausa(0.6);
+            (dono2, nome2) = Prendi(o, 15, 14, 13, 12);
+            o.Attendi(() => o.Istanze.Values.Any(i => i.Tipo != ItemType.None), 3);
+            Console.WriteLine($"  B prende {dono2} {nome2} ed esce");
+            if (dono2 == 0 || dono2 == dono) { Male("B doveva avere un secondo Dono"); return false; }
+            oViva = false;
+            o.Dispose();
+            Pausa(1.5);
+            int bs0 = Avvisi(s);
+            s.ChiediAdmin("unico dadoinattivo radicati", "unico: ");
+            var tolto = s.ChiediAdmin($"unico invecchia {dono2} 15", "unico: ") ?? "";
+            bool avviso2 = Aspetta(() => Avvisi(s) > bs0, 5);
+            var voci2 = Voci(Pre);
+            Console.WriteLine($"  B fuori da quindici giorni: '{tolto}', registro '{Stato(dono2)}', avviso a A {(avviso2 ? "si" : "no")} \"{UltimoAvviso(s)}\"; covo {Pre}: {string.Join(" ", voci2)}");
+            if (tolto != "radicati" || !Stato(dono2).StartsWith("radicati")) Male("col dado sui Radicati il Dono doveva passare ai Radicati");
+            if (!avviso2 || !UltimoAvviso(s).Contains(nome2)) Male("l'avviso dei Radicati col nome doveva arrivare ad A");
+            if (voci2.Length != 2) Male($"nel covo {Pre} dovevano esserci tutti e due i Doni");
+
+            using (var b = new Sonda(tokenB, host, port))
+            {
+                if (!b.AttendiPronta()) Male("la sonda B non e' rientrata");
+                else
+                {
+                    b.Attendi(() => b.Doni != null, 3);
+                    b.Attendi(() => false, 1);
+                    bool haDono = b.Istanze.Values.Any(i => i.Tipo != ItemType.None);
+                    Console.WriteLine($"  B rientra: esemplari nello zaino {b.Istanze.Count}, registro '{Stato(dono2)}'");
+                    if (haDono) Male("rientrando B non doveva piu' avere il Dono");
+                    if (!Stato(dono2).StartsWith("radicati")) Male("il rientro di B non doveva toccare il Dono dei Radicati");
+                }
+            }
+
+            // ---- 3. Il custode lo lascia, e resta dei Radicati finche' non lo si raccoglie ----
+            var prima = s.ChiediAdmin("robaterra", "robaterra: ") ?? "";
+            var ab = s.ChiediAdmin($"covi abbatti {Pre}", "covo: ") ?? "";
+            var dopo = s.ChiediAdmin("robaterra", "robaterra: ") ?? "";
+            Console.WriteLine($"  custode del covo {Pre} abbattuto: {ab}; roba a terra da {Campo(prima, "a terra")} a {Campo(dopo, "a terra")}; " +
+                              $"registro '{Stato(dono)}', '{Stato(dono2)}'");
+            if (!ab.EndsWith(", bottino 2")) Male("il custode doveva lasciare i due Doni");
+            if (Campo(dopo, "a terra") - Campo(prima, "a terra") != 3) Male("a terra dovevano comparire il cristallo e i due Doni");
+            if (Voci(Pre).Length != 0) Male("abbattuto il custode il bottino doveva svuotarsi");
+            if (!Stato(dono).StartsWith("radicati") || !Stato(dono2).StartsWith("radicati")) Male("a terra accanto al custode i Doni restano dei Radicati");
+        }
+        finally
+        {
+            if (oViva) o.Dispose();
+            s.Admin("unico dadoinattivo caso");
+            s.ChiediAdmin("covi precursore via", "covi: ");
+            s.Admin("covi matura");
+            s.Admin("contacristalli azzera");
+            s.Admin("sethp 1000");
+            s.Admin("clearinv");
+            s.Admin("tp 30 30");
+            Pausa(2);
+            s.Admin("covi via");
+            Pausa(0.5);
+        }
+
+        if (ok) Console.WriteLine("  OK: un Dono a terra da 10 minuti o tolto per inattivita' va nel covo del Precursore, con l'avviso a tutti; non si riottiene; il custode lo lascia");
+        return ok;
+    }
+
     /// Prima del riavvio: un covo Epico svuotato dalla fazione della sonda, e
     /// la sonda dentro la copia del covo Raro (A9m2).
     public static bool CoviPrepara(string token, string host, int port)
