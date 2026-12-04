@@ -50,6 +50,17 @@ sealed class Sonda : IDisposable
     public volatile VillageAlertMsg UltimaAllerta;   // A9k
     public volatile DenInteriorMsg UltimoInterno;    // A9m2
 
+    /// Le cicatrici del terreno come le tiene il client (T3b): un elenco
+    /// completo le sostituisce, uno parziale le aggiunge. Sotto lock
+    /// (Cicatrici); ElenchiCicatrici conta gli elenchi completi arrivati.
+    public readonly List<TerrainScar> Cicatrici = new();
+    public int ElenchiCicatrici;
+
+    public int QuanteCicatrici()
+    {
+        lock (Cicatrici) return Cicatrici.Count;
+    }
+
     /// Lo stato dell'Affioramento secondo il server (comando admin
     /// "affioramento", piu' eventuali argomenti).
     public Dictionary<string, string> StatoAffioramento(string argomenti = "") =>
@@ -513,6 +524,21 @@ sealed class Sonda : IDisposable
                         UltimaAllerta = MessagePack.MessagePackSerializer
                                             .Deserialize<VillageAlertMsg>(env.Payload);
                         break;
+
+                    case NetMsgType.TerrainScars:
+                    {
+                        var ts = MessagePack.MessagePackSerializer.Deserialize<TerrainScarsMsg>(env.Payload);
+                        lock (Cicatrici)
+                        {
+                            if (ts.Full) { Cicatrici.Clear(); ElenchiCicatrici++; }
+                            foreach (var sc in ts.Scars ?? Array.Empty<TerrainScar>())
+                            {
+                                Cicatrici.RemoveAll(c => c.Id == sc.Id);
+                                Cicatrici.Add(sc);
+                            }
+                        }
+                        break;
+                    }
 
                     case NetMsgType.Chat:
                     {
@@ -6444,6 +6470,90 @@ static class Regole
         return ok;
     }
 
+    // ---- la riparazione cancella le cicatrici (backlog T3b) ---------------------
+    //
+    // Decisione di Tommaso (5 novembre): l'unico rimedio alle ferite del mondo
+    // e' la riparazione del santuario, e quando riesce (terra al 25% o meno)
+    // cancella tutte le cicatrici di tutto il mondo. Sopra il 25% non e' una
+    // riparazione riuscita e le cicatrici restano. Qui si prova col comando
+    // admin "riparazione", che applica l'esito del rito come il santuario; la
+    // via vera la controlla anche la prova "santuario". Chi rientra dopo non
+    // trova piu' cicatrici.
+
+    public static bool CicatriciERiparazione(string token, string tokenAltro, string host, int port)
+    {
+        Console.WriteLine("--- cicatrici e riparazione: la riparazione riuscita le cancella tutte");
+
+        var s = new Sonda(token, host, port);
+        var o = new Sonda(tokenAltro, host, port);
+        try
+        {
+            if (!s.AttendiPronta() || !o.AttendiPronta())
+            { Console.WriteLine("  FALLITA: le sonde non sono entrate in gioco"); return false; }
+
+            bool ok = true;
+            void Male(string perche) { Console.WriteLine($"  FALLITA: {perche}"); ok = false; }
+            bool Aspetta(Func<bool> cond, double secondi) => s.Attendi(() => { o.Poll(); return cond(); }, secondi);
+
+            if (!Aspetta(() => s.ElenchiCicatrici > 0 && o.ElenchiCicatrici > 0 && s.UltimaPartita != null, 6))
+            { Male("all'ingresso l'elenco delle cicatrici non e' arrivato"); return false; }
+            Console.WriteLine($"  all'ingresso: {s.QuanteCicatrici()} cicatrici lasciate dalle prove di prima");
+
+            bool NuovaCicatrice(string comando)
+            {
+                int sa = s.QuanteCicatrici(), oa = o.QuanteCicatrici();
+                s.Admin(comando);
+                return Aspetta(() => s.QuanteCicatrici() > sa && o.QuanteCicatrici() > oa, 5);
+            }
+
+            // 1. Terra al 50%: la riparazione non e' "riuscita", le cicatrici restano.
+            s.Admin("setvitality 0.5");
+            Aspetta(() => !s.UltimaPartita.InFamine, 6);
+            if (!NuovaCicatrice("scar 6 2"))
+            { Male("la cicatrice fatta col comando scar non e' arrivata a tutte e due"); return false; }
+            int restano = o.QuanteCicatrici(), elenchi0 = o.ElenchiCicatrici;
+            s.Admin("riparazione 2 1 1");
+            Aspetta(() => false, 2);
+            Console.WriteLine($"  terra al 50%, riparazione 2 1 1: cicatrici viste {o.QuanteCicatrici()} (prima {restano}), " +
+                              $"elenchi completi nuovi {o.ElenchiCicatrici - elenchi0}");
+            if (o.QuanteCicatrici() != restano || o.ElenchiCicatrici != elenchi0)
+                Male("sopra il 25% la riparazione ha toccato le cicatrici");
+
+            // 2. Terra al 2%: la riparazione riesce, a tutti un elenco completo vuoto.
+            s.Admin("setvitality 0.02");
+            if (!Aspetta(() => s.UltimaPartita.InFamine, 6))
+            { Male("la carestia d'ufficio non e' cominciata"); return false; }
+            if (!NuovaCicatrice("scar 4 1 scorched"))
+                Male("la seconda cicatrice non e' arrivata");
+            int ps0 = s.ElenchiCicatrici, po0 = o.ElenchiCicatrici, prima = o.QuanteCicatrici();
+            s.Admin("riparazione 2 1 1");
+            bool cancellate = Aspetta(() => s.ElenchiCicatrici > ps0 && o.ElenchiCicatrici > po0 &&
+                                            s.QuanteCicatrici() == 0 && o.QuanteCicatrici() == 0, 6);
+            Console.WriteLine($"  terra al 2%, riparazione 2 1 1: cicatrici {prima} -> {o.QuanteCicatrici()}, " +
+                              $"elenco completo a chi ripara={s.ElenchiCicatrici > ps0}, all'altra={o.ElenchiCicatrici > po0}");
+            if (!cancellate) Male("la riparazione riuscita non ha cancellato le cicatrici per tutti");
+
+            // 3. Chi rientra non trova cicatrici.
+            o.Dispose();
+            s.Attendi(() => false, 1.0);
+            o = new Sonda(tokenAltro, host, port);
+            if (!o.AttendiPronta()) { Male("la sonda non e' rientrata"); return false; }
+            bool elenco = Aspetta(() => o.ElenchiCicatrici > 0, 5);
+            Console.WriteLine($"  al rientro: elenco completo={elenco}, cicatrici {o.QuanteCicatrici()}");
+            if (!elenco || o.QuanteCicatrici() != 0) Male("al rientro ci sono ancora cicatrici");
+
+            if (ok) Console.WriteLine("  OK: la riparazione riuscita cancella tutte le cicatrici, sopra il 25% restano, al rientro non ci sono");
+            return ok;
+        }
+        finally
+        {
+            s.Admin("setvitality 1");
+            s.Attendi(() => s.UltimaPartita != null && !s.UltimaPartita.InFamine, 6);
+            s.Dispose();
+            o.Dispose();
+        }
+    }
+
     // ---- 15b2. il santuario -----------------------------------------------------
     //
     // Regole di Tommaso (backlog A1a3c): il rituale di riparazione vero si fa
@@ -6708,10 +6818,21 @@ static class Regole
             fuggiasco.Admin("tp 30 30");
             fuggiasco.Attendi(() => Dist(fuggiasco.X, fuggiasco.Z, 30, 30) < 2f, 6);
 
+            // T3b: la riparazione riuscita cancella le cicatrici di tutto il
+            // mondo. Una fatta adesso deve sparire col rito.
+            int cicatriciPrima = capo.QuanteCicatrici();
+            capo.Admin("scar 3 0.5");
+            bool cicatriceFatta = capo.Attendi(() => capo.QuanteCicatrici() > cicatriciPrima, 3);
+            int elenchiPrima = capo.ElenchiCicatrici;
+
             // Finisce la finestra: il rituale si compie con chi e' dentro.
             capo.Admin("santuario chiudi");
             capo.Attendi(() => ChunkPiuArido(capo) > 100, 6);
             foreach (var p in ps) p.Attendi(() => false, 0.3);
+            bool cicatriciVia = capo.Attendi(() => capo.ElenchiCicatrici > elenchiPrima && capo.QuanteCicatrici() == 0, 4);
+            Console.WriteLine($"  cicatrici col rito riuscito: fatta={cicatriceFatta}, cancellate tutte={cicatriciVia} ({capo.QuanteCicatrici()} restano)");
+            if (!cicatriceFatta || !cicatriciVia)
+            { Console.WriteLine("  FALLITA: la riparazione riuscita nel santuario non ha cancellato le cicatrici"); ok = false; }
             int arido = ChunkPiuArido(capo);
             Console.WriteLine($"  sotto il 25%, 2 fazioni, 1 Precursore, 1 Epico: chunk piu' arido {arido}/255 (atteso ~159), " +
                               $"Precursore del capo {capo.Cristalli(CrystalType.Precursor)}, Epico offerto {epico.Cristalli(CrystalType.Epic)}, " +
