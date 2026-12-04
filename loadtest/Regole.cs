@@ -6261,6 +6261,108 @@ static class Regole
         }
     }
 
+    // ---- terra ferita (backlog T3a) ----------------------------------------------
+    //
+    // Decisione di Tommaso (5 novembre): quando un rituale da Epico in su
+    // ferisce la terra, arriva a tutti un evento del mondo col nome di chi ha
+    // celebrato, al posto della vecchia riga in chat. Due sonde: una celebra
+    // all'altarino un Epico col conto grave forzato ("tirorituale"), l'altra e
+    // lontana. Tutte e due devono trovare la voce LandWounded, con lo stesso
+    // testo, il nome di chi ha celebrato e il settore; la riga in chat non deve
+    // arrivare piu. Un Epico lieve (niente cicatrice) non manda niente.
+
+    public static bool TerraFerita(string token, string tokenAltro, string host, int port)
+    {
+        Console.WriteLine("--- terra ferita: un rituale Epico grave avvisa tutti, col nome");
+
+        var s = new Sonda(token, host, port);
+        var o = new Sonda(tokenAltro, host, port);
+        try
+        {
+            if (!s.AttendiPronta() || !o.AttendiPronta())
+            { Console.WriteLine("  FALLITA: le sonde non sono entrate in gioco"); return false; }
+
+            bool ok = true;
+            void Male(string perche) { Console.WriteLine($"  FALLITA: {perche}"); ok = false; }
+            int Conta(Sonda x) { lock (x.Eventi) return x.Eventi.Count(e => e.Kind == WorldEventKind.LandWounded); }
+            string Ultimo(Sonda x) { lock (x.Eventi) return x.Eventi.LastOrDefault(e => e.Kind == WorldEventKind.LandWounded)?.Text ?? "(niente)"; }
+            bool ChatFerita(Sonda x, int da) { lock (x.Chat) return x.Chat.Skip(da).Any(t => t.Contains("ha ferito")); }
+
+            string nome = s.ChiediAdmin("unico chi", "unico: ");
+            if (string.IsNullOrWhiteSpace(nome)) { Male("il server non dice il nome della sonda"); return false; }
+
+            const ulong Sito = 20_001;
+            const float AX = -222f, AZ = -224f;
+            s.Admin($"tp {AX.ToString(Inv)} {AZ.ToString(Inv)}");
+            if (!s.Attendi(() => { o.Poll(); return Dist(s.X, s.Z, AX, AZ) < 3f; }, 10))
+            { Male("teletrasporto all'altarino non riuscito"); return false; }
+            s.Admin("setvitality 1");
+            s.Attendi(() => { o.Poll(); return s.UltimaPartita != null && !s.UltimaPartita.InFamine; }, 6);
+            s.ChiediAdmin("malus azzera", "malus: ");
+
+            RitualResultMsg Rito(string grave)
+            {
+                if (s.ChiediAdmin($"tirorituale conto caso {grave}", "tirorituale: ") == null)
+                { Male($"Epico {grave}: tirorituale non risponde"); return null; }
+                int c0 = s.Cristalli(CrystalType.Epic);
+                s.Admin("give Crystal 1 Epic");
+                s.Attendi(() => { o.Poll(); return s.Cristalli(CrystalType.Epic) > c0; }, 5);
+                s.UltimoRituale = null;
+                s.Rituale(Sito, CrystalType.Epic);
+                if (!s.Attendi(() => { o.Poll(); return s.UltimoRituale != null; }, 6))
+                { Male($"Epico {grave}: nessuna risposta al rituale"); return null; }
+                var r = s.UltimoRituale;
+                Console.WriteLine($"  Epico {grave}: accettato={r.Accepted} ({r.Refusal}), conto='{r.Bane}'");
+                if (!r.Accepted) { Male($"Epico {grave}: rituale rifiutato"); return null; }
+                return r;
+            }
+
+            // 1. lieve: niente cicatrice, niente voce.
+            int ls0 = Conta(s), lo0 = Conta(o);
+            if (Rito("lieve") != null)
+            {
+                s.Attendi(() => { o.Poll(); return false; }, 2);
+                if (Conta(s) != ls0 || Conta(o) != lo0) Male($"un Epico lieve ha mandato la voce: \"{Ultimo(s)}\"");
+            }
+
+            // 2. grave: cicatrice e voce a tutte e due.
+            int gs0 = Conta(s), go0 = Conta(o);
+            int cs0, co0;
+            lock (s.Chat) cs0 = s.Chat.Count;
+            lock (o.Chat) co0 = o.Chat.Count;
+            var g = Rito("grave");
+            if (g != null)
+            {
+                if (!(g.Bane.Contains("voragine") || g.Bane.Contains("annerisce")))
+                    Male("l'Epico grave non ha lasciato la cicatrice");
+                bool arrivata = s.Attendi(() => { o.Poll(); return Conta(s) > gs0 && Conta(o) > go0; }, 6);
+                s.Attendi(() => { o.Poll(); return false; }, 1);
+                string ts = Ultimo(s), to = Ultimo(o);
+                Console.WriteLine($"  voce a chi celebra={Conta(s) > gs0}, all'altra={Conta(o) > go0} — \"{ts}\"");
+                if (!arrivata) Male("la voce della terra ferita non e' arrivata a tutte e due le sonde");
+                else
+                {
+                    if (ts != to) Male($"le due sonde hanno letto testi diversi (\"{to}\")");
+                    if (!ts.Contains(nome)) Male($"manca il nome di chi ha celebrato, '{nome}'");
+                    if (!ts.Contains("settore")) Male("manca il settore");
+                }
+                if (ChatFerita(s, cs0) || ChatFerita(o, co0)) Male("e' arrivata ancora la vecchia riga in chat");
+            }
+
+            if (ok) Console.WriteLine("  OK: l'Epico grave avvisa tutti col nome e il settore, il lieve no, niente piu' riga in chat");
+            return ok;
+        }
+        finally
+        {
+            s.ChiediAdmin("malus azzera", "malus: ");
+            s.ChiediAdmin("tirorituale caso caso caso", "tirorituale: ");
+            s.Admin("setvitality 1");
+            s.Attendi(() => s.UltimaPartita != null && !s.UltimaPartita.InFamine, 6);
+            s.Dispose();
+            o.Dispose();
+        }
+    }
+
     // ---- 15b. riparazione ed era rigogliosa -----------------------------------
     //
     // La formula di Tommaso (backlog A1a): ogni fazione 12,5%, ogni Epico 12,5%,
