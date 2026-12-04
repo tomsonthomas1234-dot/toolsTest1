@@ -276,6 +276,8 @@ if (modoRegole)
         ("affioramento",            () => Regole.LAffioramento(tokens[1], tokens[0], host, port)),
         ("silenzio",                () => Regole.Silenzio(tokens[0], TokenBersaglio(), host, port)),
         ("bando",                   () => Regole.Bando(tokens[0], TokenBersaglio, host, port)),
+        // T3g: per ultima, perche' guarda i testi raccolti da tutte le altre.
+        ("testi dei doni di torak", () => Regole.TestiDeiDoni(tokens[1], host, port)),
     };
 
     // Le altre prove girano senza le guardie dei cristalli (A9d): stanno

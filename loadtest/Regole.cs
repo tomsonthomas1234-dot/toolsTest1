@@ -94,6 +94,17 @@ sealed class Sonda : IDisposable
     /// I messaggi di chat ricevuti, solo il testo, in ordine di arrivo.
     public readonly List<string> Chat = new();
 
+    /// T3g: i testi che il server manda ai giocatori, raccolti da tutte le
+    /// sonde del giro e senza doppioni: chat (tranne le risposte "admin"),
+    /// avvisi e registro, esiti dei rituali, parole dei villaggi, origine dei
+    /// modificatori. L'ultima prova ci cerca "Precursore".
+    public static readonly HashSet<string> TestiPerGiocatori = new();
+
+    static void Testo(string t)
+    {
+        if (!string.IsNullOrEmpty(t)) lock (TestiPerGiocatori) TestiPerGiocatori.Add(t);
+    }
+
     /// <summary>
     /// Quanti cristalli ci sono a terra in tutto il mondo, secondo il server
     /// (comando admin "contacristalli"). -1 se la risposta non arriva.
@@ -498,6 +509,8 @@ sealed class Sonda : IDisposable
                     case NetMsgType.RitualResult:
                         UltimoRituale = MessagePack.MessagePackSerializer
                                             .Deserialize<RitualResultMsg>(env.Payload);
+                        Testo(UltimoRituale.Boon); Testo(UltimoRituale.Bane);
+                        Testo(UltimoRituale.UniqueName); Testo(UltimoRituale.Refusal);
                         break;
 
                     case NetMsgType.SanctuaryState:
@@ -513,6 +526,7 @@ sealed class Sonda : IDisposable
                     case NetMsgType.VillageTalk:
                         UltimaParola = MessagePack.MessagePackSerializer
                                            .Deserialize<VillageTalkMsg>(env.Payload);
+                        Testo(UltimaParola.Text);
                         break;
 
                     case NetMsgType.DenInterior:
@@ -544,6 +558,7 @@ sealed class Sonda : IDisposable
                     {
                         var c = MessagePack.MessagePackSerializer.Deserialize<ChatMsg>(env.Payload);
                         lock (Chat) Chat.Add(c.Text ?? "");
+                        if (c.SenderName != "admin") Testo(c.Text);
                         break;
                     }
 
@@ -553,6 +568,7 @@ sealed class Sonda : IDisposable
                                      .Deserialize<WorldEventMsg>(env.Payload);
                         lock (Eventi) Eventi.Add(ev);
                         lock (Registro) Registro.Add(ev);
+                        Testo(ev.Text);
                         break;
                     }
 
@@ -561,6 +577,7 @@ sealed class Sonda : IDisposable
                         var j = MessagePack.MessagePackSerializer
                                     .Deserialize<WorldJournalMsg>(env.Payload);
                         lock (Registro) { Registro.Clear(); Registro.AddRange(j.Entries); }
+                        foreach (var voce in j.Entries) Testo(voce.Text);
                         RegistriRicevuti++;
                         break;
                     }
@@ -573,6 +590,7 @@ sealed class Sonda : IDisposable
                     case NetMsgType.PlayerStats:
                         Statistiche = MessagePack.MessagePackSerializer.Deserialize<PlayerStatsMsg>(env.Payload);
                         Interlocked.Increment(ref StatisticheRicevute);
+                        foreach (var m in Statistiche.Modifiers ?? Array.Empty<StatModifierInfo>()) Testo(m.Origin);
                         break;
 
                     case NetMsgType.UniquesState:
@@ -17680,6 +17698,57 @@ static class Regole
             s.Admin("covi via");
             s.Attendi(() => false, 0.5);
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // T3g: nei testi del gioco il grado massimo si chiama "Dono di Torak" e gli
+    // unici sono "i Doni di Torak". Nessun testo mandato a un giocatore dice
+    // "Precursore" (o "Precursor", il nome dell'enum). Va per ultima: guarda i
+    // testi raccolti da tutte le sonde del giro (Sonda.TestiPerGiocatori), piu'
+    // un rifiuto del rituale che prima stampava l'enum. Le risposte "admin"
+    // restano fuori: i comandi di prova tengono i nomi del codice.
+    public static bool TestiDeiDoni(string token, string host, int port)
+    {
+        Console.WriteLine("--- testi dei doni di torak: nessun testo per i giocatori dice Precursore");
+
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+
+        bool ok = true;
+        void Male(string perche) { Console.WriteLine($"  FALLITA: {perche}"); ok = false; }
+
+        // Il rifiuto per il cristallo che manca diceva "di grado Precursor".
+        const ulong Sito = 20_001;
+        const float AX = -222f, AZ = -224f;
+        s.Admin($"tp {AX.ToString(Inv)} {AZ.ToString(Inv)}");
+        if (!s.Attendi(() => Dist(s.X, s.Z, AX, AZ) < 3f, 10)) Male("teletrasporto all'altarino non riuscito");
+        else
+        {
+            s.Admin("clearinv");
+            s.Attendi(() => s.Cristalli(CrystalType.Precursor) == 0, 3);
+            s.Rituale(Sito, CrystalType.Precursor);
+            if (!s.Attendi(() => s.UltimoRituale != null, 6)) Male("nessuna risposta al rituale senza cristallo");
+            else
+            {
+                var r = s.UltimoRituale;
+                Console.WriteLine($"  rituale senza cristallo: accettato={r.Accepted}, rifiuto '{r.Refusal}'");
+                if (r.Accepted || !r.Refusal.Contains("Dono di Torak", StringComparison.Ordinal))
+                    Male("il rifiuto non nomina il cristallo Dono di Torak");
+            }
+        }
+        s.Admin("tp 30 30");
+        s.Attendi(() => false, 0.5);
+
+        string[] testi;
+        lock (Sonda.TestiPerGiocatori) testi = Sonda.TestiPerGiocatori.ToArray();
+        var cattivi = testi.Where(t => t.Contains("precursor", StringComparison.OrdinalIgnoreCase)).ToArray();
+        int conDono = testi.Count(t => t.Contains("Dono di Torak", StringComparison.Ordinal)
+                                     || t.Contains("Doni di Torak", StringComparison.Ordinal));
+        Console.WriteLine($"  testi diversi raccolti nel giro: {testi.Length}, con Dono/Doni di Torak {conDono}, con Precursore {cattivi.Length}");
+        foreach (var t in cattivi.Take(10)) Console.WriteLine($"    dice Precursore: '{t}'");
+        if (cattivi.Length > 0) Male("qualche testo per i giocatori dice ancora Precursore");
+        if (testi.Length < 5) Male("raccolti troppo pochi testi: la raccolta non funziona");
+        return ok;
     }
 
     static readonly System.Globalization.CultureInfo Inv =
