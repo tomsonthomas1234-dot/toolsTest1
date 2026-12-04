@@ -17300,6 +17300,142 @@ static class Regole
         return ok;
     }
 
+    // ---- niente si distrugge per usura (T3d) ------------------------------------
+    //
+    // Decisione di Tommaso (domande-aperte.md, sezione 1 e T3d): un oggetto
+    // consumato fino in fondo non sparisce. Torna con l'usura piena nel bottino
+    // dei Radicati: la roba normale in un covo a caso, un Dono di Torak nel
+    // covo di grado massimo, con l'avviso. Una spada di pietra nella dotazione
+    // e un'armatura Dono indossata, tutte e due a un uso, e poi a terra (il 10%
+    // dell'usura): si rompono tutte e due insieme. Il Dono resta ai Radicati
+    // fino al giro dopo, come in "doni ai radicati".
+
+    public static bool UsuraAiRadicati(string token, string host, int port)
+    {
+        Console.WriteLine("--- usura ai radicati: un oggetto consumato fino in fondo va nel bottino di un covo con l'usura piena, un Dono nel covo di grado massimo");
+
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+        void Pausa(double secondi) => s.Attendi(() => false, secondi);
+        int Avvisi(WorldEventKind k) { lock (s.Registro) return s.Registro.Count(e => e.Kind == k); }
+        string UltimoAvviso() { lock (s.Registro) return s.Registro.LastOrDefault(e => e.Kind == WorldEventKind.UniqueTakenByRooted)?.Text ?? "(nessuno)"; }
+        string Stato(uint id) => s.ChiediAdmin($"unico stato {id}", "unico: ") ?? "(nessuna risposta)";
+        string[] Voci(int n)
+        {
+            var r = s.ChiediAdmin($"covi bottino {n}", "bottino: ") ?? "";
+            int i = r.IndexOf("voci ", StringComparison.Ordinal);
+            return i < 0 ? Array.Empty<string>() : r.Substring(i + 5).Split(';', StringSplitOptions.RemoveEmptyEntries);
+        }
+        const float MX = 320f, MZ = -280f;
+        uint dono = 0;
+        int covoDono = -1;
+
+        try
+        {
+            s.Admin("covi torna");
+            s.Admin("covi matura");
+            s.Admin("setfaction 1");
+            s.Admin("sethp 1000");
+            s.Admin("clearinv");
+            s.ChiediAdmin("segnoprova si", "segno di prova: ");
+            s.Admin($"tp {MX.ToString(Inv)} {MZ.ToString(Inv)}");
+            s.Attendi(() => Dist(s.X, s.Z, MX, MZ) < 3f, 8);
+            s.ChiediAdmin("covi precursore via", "covi: ");
+            s.ChiediAdmin("covi bottino svuota", "bottino: ");
+
+            // Il grado piu' alto fra i covi di adesso: li' deve andare il Dono.
+            var gradi = Enumerable.Range(0, 5)
+                .Select(n => Campo(s.ChiediAdmin($"covi stato {n}", "covo: ") ?? "", "grado"))
+                .ToArray();
+            int massimo = gradi.Max();
+            Console.WriteLine($"  gradi dei covi: {string.Join(" ", gradi)}");
+
+            // ---- preparazione: spada di pietra in mano, armatura Dono addosso ----
+            string nome = "";
+            foreach (var id in new uint[] { 11, 10, 9, 8 })
+            {
+                var r = s.ChiediAdmin($"unico dai {id}", "unico: ");
+                if (r != null && r.StartsWith(id + " ")) { dono = id; nome = r.Substring(r.IndexOf(' ') + 1); break; }
+            }
+            if (dono == 0) { Male("nessuno dei Doni 8-11 era libero"); return false; }
+            s.Admin("give StoneSword 1");
+            (ItemType Tipo, int Usura) pezzo = default;
+            ulong idDono = 0;
+            bool arrivati = s.Attendi(() =>
+            {
+                lock (s.Zaino)
+                {
+                    var d = s.Istanze.FirstOrDefault(kv => kv.Value.Tipo != ItemType.StoneSword && kv.Value.Tipo != ItemType.None);
+                    idDono = d.Key; pezzo = d.Value;
+                    return idDono != 0 && s.Istanze.Values.Any(i => i.Tipo == ItemType.StoneSword);
+                }
+            }, 10);
+            Console.WriteLine($"  A prende {dono} {nome}: {pezzo.Tipo} con usura {pezzo.Usura}, e una spada di pietra");
+            if (!arrivati || pezzo.Usura <= 0) { Male("preparazione non riuscita"); return false; }
+            s.Dotazione(ItemType.StoneSword, ItemType.None, SideItemType.None);
+            Pausa(0.3);
+            s.Indossa(idDono);
+            CommandResultMsg esito = null;
+            s.Attendi(() => (esito = s.Esito(113)) != null, 5);
+            bool addosso = s.Attendi(() => s.Indossati?.Worn.Any(w => w.InstanceId == idDono) == true, 5);
+            if (esito == null || !esito.Success || !addosso) { Male("il Dono non si e' indossato"); return false; }
+
+            var usura = s.ChiediAdmin("usura 0", "usura: ") ?? "";
+            Console.WriteLine($"  a un uso: {usura}");
+            if (!usura.Contains("StoneSword=1/") || !usura.Contains($"{pezzo.Tipo}=1/")) Male("spada e Dono dovevano essere a un uso");
+
+            // ---- a terra: il 10% dell'usura le rompe tutte e due ----
+            int av0 = Avvisi(WorldEventKind.UniqueTakenByRooted), ad0 = Avvisi(WorldEventKind.UniqueDestroyed);
+            s.ChiediAdmin("aterra cadi", "a terra: ");
+            // Lo zaino come lo vede il server: "usura" elenca solo i pezzi che ci sono ancora.
+            bool tolto = s.Attendi(() => s.Indossati?.Worn.Any(w => w.InstanceId == idDono) == false, 8);
+            bool avvisato = s.Attendi(() => Avvisi(WorldEventKind.UniqueTakenByRooted) > av0, 5);
+            s.ChiediAdmin("aterra rialza", "a terra: ");
+            var dopoUsura = s.ChiediAdmin("usura", "usura: ") ?? "(nessuna risposta)";
+            bool rotti = tolto && !dopoUsura.Contains("StoneSword=") && !dopoUsura.Contains($"{pezzo.Tipo}=");
+            Console.WriteLine($"  dopo: usura '{dopoUsura}', Dono tolto dallo slot {(tolto ? "si" : "no")}");
+            string stato = Stato(dono);
+            var tutte = Enumerable.Range(0, 5).Select(n => (Covo: n, Voci: Voci(n))).ToArray();
+            string spada = $"{(int)ItemType.StoneSword}:0:1:55";
+            string donoVoce = $"{(int)pezzo.Tipo}:0:1:{pezzo.Usura}";
+            var conSpada = tutte.Where(t => t.Voci.Contains(spada)).Select(t => t.Covo).ToArray();
+            var conDono = tutte.Where(t => t.Voci.Contains(donoVoce)).Select(t => t.Covo).ToArray();
+            covoDono = conDono.Length == 1 ? conDono[0] : -1;
+            Console.WriteLine($"  a terra: rotti {(rotti ? "si" : "no")}, registro '{stato}', avviso {(avvisato ? "si" : "no")} \"{UltimoAvviso()}\"");
+            Console.WriteLine($"  bottini: {string.Join(" | ", tutte.Select(t => $"{t.Covo}: {string.Join(" ", t.Voci)}"))}");
+            if (!rotti) Male("a un uso, andando a terra, spada e Dono dovevano rompersi");
+            if (conSpada.Length != 1) Male("la spada doveva entrare nel bottino di un covo, una volta, con l'usura piena (55)");
+            if (conDono.Length != 1) Male($"il Dono doveva entrare nel bottino di un covo, una volta, con l'usura piena ({pezzo.Usura})");
+            else if (gradi[covoDono] != massimo) Male($"il Dono doveva andare in un covo di grado massimo ({massimo}), non nel covo {covoDono} di grado {gradi[covoDono]}");
+            if (!stato.StartsWith("radicati")) Male($"nel registro il Dono doveva essere dei Radicati: '{stato}'");
+            if (!avvisato || !UltimoAvviso().Contains(nome)) Male("doveva arrivare l'avviso dei Radicati col nome del Dono");
+            if (Avvisi(WorldEventKind.UniqueDestroyed) != ad0) Male("il Dono non doveva risultare distrutto");
+        }
+        finally
+        {
+            // Il custode lascia il Dono a terra nel covo: resta dei Radicati
+            // fino al giro dopo, come in "doni ai radicati".
+            if (covoDono >= 0) s.ChiediAdmin($"covi abbatti {covoDono}", "covo: ");
+            s.Admin("aterra rialza");
+            s.Admin("covi bottino svuota");
+            s.Admin("covi matura");
+            s.Admin("contacristalli azzera");
+            s.Admin("sethp 1000");
+            s.Dotazione(ItemType.None, ItemType.None, SideItemType.None);
+            s.Admin("clearinv");
+            s.Admin("tp 30 30");
+            Pausa(2);
+            s.Admin("covi via");
+            Pausa(0.5);
+        }
+
+        if (ok) Console.WriteLine("  OK: consumati fino in fondo, la spada va in un covo e il Dono nel covo di grado massimo, con l'usura piena e l'avviso; niente distrutto");
+        return ok;
+    }
+
     /// Prima del riavvio: un covo Epico svuotato dalla fazione della sonda, e
     /// la sonda dentro la copia del covo Raro (A9m2).
     public static bool CoviPrepara(string token, string host, int port)
