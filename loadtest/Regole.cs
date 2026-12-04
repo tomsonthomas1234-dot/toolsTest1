@@ -7714,6 +7714,113 @@ static class Regole
         return ok;
     }
 
+    // ---- equipaggiamento dal Custode (backlog A14q) ------------------------------
+    //
+    // decisioni/abilita.md sezione 5: un pezzo d'equipaggiamento cade da un
+    // bottino solo se qualcuno l'ha creato, cioe' dalla riserva dei Radicati (i
+    // bottini dei covi). Il Custode ne da' uno per fascia: Comune con la terra
+    // viva, Raro con la terra povera, Epico in carestia; se manca quel grado il
+    // piu' vicino sotto, mai sopra; con la riserva vuota niente.
+    //
+    // La riserva si riempie con "covi bottino metti" (solo sul server delle
+    // prove): spada di ferro Comune, giacca di cuoio Epica, lancia di legno
+    // senza grado. Un tipo per grado, cosi' il tipo a terra dice il grado.
+    //   terra viva -> la spada (Comune; la giacca Epica e' sopra)
+    //   terra povera -> niente Raro ne' Comune: la lancia senza grado
+    //   carestia -> la giacca Epica
+    //   carestia di nuovo -> riserva vuota: nessun pezzo
+    public static bool EquipaggiamentoDalCustode(string token, string host, int port)
+    {
+        Console.WriteLine("--- equipaggiamento dal Custode: un pezzo dalla riserva dei Radicati, del grado della fascia o sotto");
+
+        using var a = new Sonda(token, host, port);
+        if (!a.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+
+        bool ok = true;
+        void Male(string perche) { Console.WriteLine($"  FALLITA: {perche}"); ok = false; }
+        float dentroXZ = CentroXZ - 7f * Diag;
+        var pezzi = new[] { ItemType.IronSword, ItemType.LeatherJacket, ItemType.WoodSpear };
+
+        List<EntityState> PileDentro()
+        {
+            lock (a.Mondo) return a.Mondo.Values
+                .Where(e => e.Type == EntityType.DroppedItem && Dist(e.X, e.Z, CentroXZ, CentroXZ) <= 9f)
+                .ToList();
+        }
+        List<ItemType> PezziDentro() => PileDentro()
+            .Select(e => (ItemType)(int)e.Extra1).Where(t => pezzi.Contains(t)).ToList();
+        int Esemplari()
+        {
+            var r = a.ChiediAdmin("covi bottino", "bottino: ");
+            var m = r == null ? null : System.Text.RegularExpressions.Regex.Match(r, @"esemplari (\d+)");
+            return m != null && m.Success ? int.Parse(m.Groups[1].Value) : -1;
+        }
+
+        try
+        {
+            a.Admin("santuario angolo 0");
+            a.Admin("santuario riposo");
+            a.Admin("custode dormi");
+            MettiIn(a, dentroXZ, dentroXZ);
+            a.Attendi(() => false, 1.5);
+            if (!Dentro(a)) { Male("la sonda non e' dentro il santuario"); return false; }
+            int vecchie = SvuotaSantuario(a, PileDentro);
+            if (vecchie > 0) Console.WriteLine($"  pile gia' a terra nel santuario prima della prova: {vecchie}, tolte");
+
+            if (a.ChiediAdmin("covi bottino svuota", "bottino: ") == null) { Male("il comando covi bottino non risponde"); return false; }
+            foreach (var (tipo, grado) in new[] { (ItemType.IronSword, 1), (ItemType.LeatherJacket, 3), (ItemType.WoodSpear, 0) })
+            {
+                var r = a.ChiediAdmin($"covi bottino metti {tipo} {grado}", "bottino: ");
+                if (r == null || !r.StartsWith("messo")) { Male($"{tipo} grado {grado} non entra nella riserva ({r ?? "nessuna risposta"})"); return false; }
+            }
+            int nella = Esemplari();
+            Console.WriteLine($"  riserva dei Radicati: spada di ferro Comune, giacca di cuoio Epica, lancia di legno senza grado; esemplari {nella}");
+            if (nella != 3) { Male($"attesi 3 esemplari nella riserva, visti {nella}"); return false; }
+
+            var giri = new (string Vit, int Fascia, string Nome, ItemType? Atteso, int Restano)[]
+            {
+                ("0.625", 2, "terra viva",   ItemType.IronSword,     2),
+                ("0.2",   1, "terra povera", ItemType.WoodSpear,     1),
+                ("0.02",  0, "carestia",     ItemType.LeatherJacket, 0),
+                ("0.02",  0, "carestia, riserva vuota", null,        0),
+            };
+            foreach (var (vit, fascia, nome, atteso, restano) in giri)
+            {
+                a.Admin($"setvitality {vit}");
+                a.Admin("santuario riposo");
+                a.Attendi(() => Sonda.Numero(StatoCustode(a), "fascia") == fascia, 5);
+                var prima = StatoCustode(a);
+                if (prima.GetValueOrDefault("stato") != "dorme" || Sonda.Numero(prima, "fascia") != fascia)
+                { Male($"{nome}: il Custode non dorme con la fascia {fascia} ({Sonda.Descrivi(prima)})"); continue; }
+
+                StatoCustode(a, "uccidi");
+                a.Attendi(() => PileDentro().Count >= 4 && (atteso == null || PezziDentro().Count > 0), 5);
+                a.Attendi(() => false, 0.7);
+                var visti = PezziDentro();
+                int dopo = Esemplari();
+                Console.WriteLine($"  {nome}: pezzi a terra [{string.Join(",", visti)}], esemplari nella riserva {dopo}");
+                if (atteso == null ? visti.Count != 0 : visti.Count != 1 || visti[0] != atteso)
+                    Male($"{nome}: atteso {(atteso == null ? "nessun pezzo" : atteso.ToString())}");
+                if (dopo != restano) Male($"{nome}: attesi {restano} esemplari nella riserva, visti {dopo}");
+
+                SvuotaSantuario(a, PileDentro);
+            }
+        }
+        finally
+        {
+            foreach (var p in PileDentro()) a.Admin($"remove {p.EntityId}");
+            a.ChiediAdmin("covi bottino svuota", "bottino: ");
+            a.Admin("santuario riposo");
+            a.Admin("custode dormi");
+            a.Admin("setvitality 1");
+            a.Admin("tp 30 30");
+            a.Admin("sethp 1000");
+            a.Attendi(() => false, 1.2);
+        }
+        if (ok) Console.WriteLine("  OK: il Custode da' un pezzo della riserva del grado della fascia o sotto, mai sopra, e niente a riserva vuota");
+        return ok;
+    }
+
     // ---- 15c. l'era rigogliosa si consuma e raddoppia i drop -------------------
     //
     // Numeri di Tommaso (backlog A1a3b): l'eccedenza sopra il 100% se ne va da

@@ -208,6 +208,7 @@ if (modoRegole)
         ("mosse del custode",       () => Regole.MosseDelCustode(tokens[1], tokens[0], host, port)),
         ("sonno del custode",       () => Regole.SonnoDelCustode(tokens[1], tokens[0], host, port)),
         ("bottino del custode",     () => Regole.BottinoDelCustode(tokens[1], tokens[0], host, port)),
+        ("equipaggiamento dal custode", () => Regole.EquipaggiamentoDalCustode(tokens[1], host, port)),   // A14q
         ("registro di gioco",      () => Regole.RegistroDiGioco(tokens[1], tokens[4], host, port)),
         // La sonda0004 e' quella del registro: i doni e i conti del rituale
         // vero non devono finire addosso a chi raccoglie nelle prove di prima.
