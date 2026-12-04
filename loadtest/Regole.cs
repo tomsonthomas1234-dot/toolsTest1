@@ -15046,6 +15046,7 @@ static class Regole
         try
         {
             a.Admin("covi torna");
+            a.Admin("covi bottino svuota");   // niente bottino lasciato dalle altre prove (T3e1)
             a.Admin("setvitality 1");
             a.Admin("covi precursore via");
             a.Admin("covi precursore auto no");
@@ -16680,6 +16681,7 @@ static class Regole
         try
         {
             s.Admin("covi torna");
+            s.Admin("covi bottino svuota");   // niente bottino lasciato dalle altre prove (T3e1)
             s.Admin("setvitality 1");
             s.Admin("covi matura");
             s.Admin("covi dado caso");
@@ -16963,6 +16965,171 @@ static class Regole
         return ok;
     }
 
+    // ---- il bottino dei Radicati (T3e1) ----------------------------------------
+    //
+    // Decisione di Tommaso (domande-aperte.md, sezioni 1 e 4): niente si
+    // distrugge, tranne i Doni di Torak. La meta dello zaino che morendo andava
+    // distrutta finisce nel bottino di un covo, con l'usura piena; la roba a
+    // terra da 10 minuti di server acceso pure. Il custode del covo lo lascia
+    // quando cade. Il dado della morte e il tempo a terra si forzano coi
+    // comandi di prova.
+
+    public static bool BottinoDeiRadicati(string token, string host, int port)
+    {
+        Console.WriteLine("--- bottino dei radicati: quello che morendo si distruggeva e la roba a terra da 10 minuti vanno in un covo, e il custode li lascia");
+
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+        void Pausa(double secondi) => s.Attendi(() => false, secondi);
+        const float MX = 320f, MZ = -280f;
+        void AlPunto()
+        {
+            s.Admin($"tp {MX.ToString(Inv)} {MZ.ToString(Inv)}");
+            s.Attendi(() => Dist(s.X, s.Z, MX, MZ) < 3f, 8);
+        }
+        // Il primo covo che ha preso qualcosa, e le voci di tutti i covi
+        // (tipo:sottotipo:quanti:usura): ogni cosa va in un covo a caso.
+        (int Covo, string[] Voci) DoveEIlBottino()
+        {
+            int primo = -1;
+            var tutte = new List<string>();
+            for (int n = 0; n < 5; n++)
+            {
+                var r = s.ChiediAdmin($"covi bottino {n}", "bottino: ") ?? "";
+                int i = r.IndexOf("voci ", StringComparison.Ordinal);
+                var voci = i < 0 ? Array.Empty<string>()
+                         : r.Substring(i + 5).Split(';', StringSplitOptions.RemoveEmptyEntries);
+                if (voci.Length > 0 && primo < 0) primo = n;
+                tutte.AddRange(voci);
+            }
+            return (primo, tutte.ToArray());
+        }
+        bool Morto(Func<bool> svuotato)
+        {
+            s.Admin("kill");
+            bool vuoto = s.Attendi(svuotato, 20);
+            bool rinata = s.Attendi(() => Dist(s.X, s.Z, MX, MZ) > 5f, 20);
+            s.Admin("sethp 1000");
+            return vuoto && rinata;
+        }
+
+        try
+        {
+            s.Admin("covi torna");
+            s.Admin("covi matura");
+            s.ChiediAdmin("covi bottino svuota", "bottino: ");
+            s.ChiediAdmin("covi dado no", "covi: ");
+            s.Admin("setfaction 1");
+            s.Admin("sethp 1000");
+            s.Admin("clearinv");
+            s.ChiediAdmin("segnoprova si", "segno di prova: ");
+
+            // ---- 1. Morendo, la meta che si distruggeva va ai Radicati ----
+            AlPunto();
+            s.Admin("give Wood 30");
+            s.Admin("give StoneSword 1");
+            if (!s.Attendi(() => s.Quanti(ItemType.Wood) == 30 && s.Istanze.Values.Any(i => i.Tipo == ItemType.StoneSword), 10))
+            { Male("preparazione non riuscita"); return false; }
+            s.Dotazione(ItemType.StoneSword, ItemType.None, SideItemType.None);
+            Pausa(1);
+            s.ChiediAdmin("usura 50", "usura: ");
+            bool consumata = s.Attendi(() => s.Istanze.Values.Any(i => i.Tipo == ItemType.StoneSword && i.Usura < 55), 5);
+            Console.WriteLine($"  prima: legno {s.Quanti(ItemType.Wood)}, spada di pietra con usura " +
+                              $"{s.Istanze.Values.FirstOrDefault(i => i.Tipo == ItemType.StoneSword).Usura} su 55");
+            if (!consumata) Male("la spada doveva essere consumata a meta' prima di morire");
+
+            s.ChiediAdmin("robaterra dado radicati", "robaterra: ");
+            if (!Morto(() => s.Quanti(ItemType.Wood) == 0 && !s.Istanze.Values.Any(i => i.Tipo == ItemType.StoneSword)))
+                Male("morendo lo zaino doveva svuotarsi, e la sonda rinascere");
+            var morte = s.ChiediAdmin("robaterra", "robaterra: ") ?? "";
+            var tot = s.ChiediAdmin("covi bottino", "bottino: ") ?? "";
+            var (covo1, voci1) = DoveEIlBottino();
+            Console.WriteLine($"  morte col dado sui Radicati: {morte}");
+            Console.WriteLine($"  bottini: {tot}; nel covo {covo1}: {string.Join(" ", voci1)}");
+            if (Campo(morte, "radicati") != 2 || Campo(morte, "distrutti") != 0)
+                Male("legno e spada dovevano andare ai Radicati, niente distrutto");
+            if (Campo(tot, "pezzi") != 30 || Campo(tot, "esemplari") != 1 || Campo(tot, "pile") != 1)
+                Male("nel bottino dovevano esserci 30 legni e una spada");
+            if (!voci1.Contains($"{(int)ItemType.StoneSword}:0:1:55"))
+                Male("la spada doveva entrare nel bottino con l'usura piena (55)");
+            if (!voci1.Contains($"{(int)ItemType.Wood}:0:30:-1"))
+                Male("il legno doveva entrare nel bottino, una pila da 30");
+
+            // ---- 2. La roba a terra da 10 minuti passa ai Radicati ----
+            // Prima via la roba lasciata qui dalle altre prove, poi bottini vuoti.
+            s.Admin("clearinv");
+            AlPunto();
+            s.ChiediAdmin("robaterra invecchia 100000", "robaterra: ");
+            s.ChiediAdmin("covi bottino svuota", "bottino: ");
+            s.Admin("give Stone 12");
+            if (!s.Attendi(() => s.Quanti(ItemType.Stone) == 12, 10)) { Male("la pietra non e' arrivata"); return false; }
+            s.ChiediAdmin("robaterra dado terra", "robaterra: ");
+            if (!Morto(() => s.Quanti(ItemType.Stone) == 0)) Male("morendo la pietra doveva lasciare lo zaino");
+            s.Admin("clearinv");
+            // A 8 m: sopra la pietra la sonda la raccoglierebbe da sola (1,8 m).
+            s.Admin($"tp {(MX + 8f).ToString(Inv)} {MZ.ToString(Inv)}");
+            s.Attendi(() => Dist(s.X, s.Z, MX + 8f, MZ) < 3f, 8);
+            ulong pietra = 0;
+            s.Attendi(() =>
+            {
+                lock (s.Mondo)
+                    pietra = s.Mondo.Values.FirstOrDefault(e => e.Type == EntityType.DroppedItem &&
+                                                               (int)e.Extra1 == (int)ItemType.Stone && (int)e.Extra2 == 12 &&
+                                                               Dist(e.X, e.Z, MX, MZ) < 6f)?.EntityId ?? 0;
+                return pietra != 0;
+            }, 8);
+            Console.WriteLine($"  col dado a terra: la pietra {(pietra != 0 ? "e' a terra" : "non si vede")}");
+            if (pietra == 0) { Male("la pietra doveva essere a terra dove la sonda e' morta"); return false; }
+
+            var r1 = s.ChiediAdmin("robaterra invecchia 570", "robaterra: ") ?? "";
+            bool ancora = s.Vede(pietra);
+            var r2 = s.ChiediAdmin("robaterra invecchia 40", "robaterra: ") ?? "";
+            bool sparita = s.Attendi(() => !s.Vede(pietra), 5);
+            var (covo2, voci2) = DoveEIlBottino();
+            Console.WriteLine($"  dopo 9 minuti e mezzo: {r1}, ancora a terra {(ancora ? "si" : "no")}; " +
+                              $"dopo 10: {r2}, sparita {(sparita ? "si" : "no")}; nel covo {covo2}: {string.Join(" ", voci2)}");
+            if (Campo(r1, "passati") != 0 || !ancora) Male("prima dei 10 minuti la pietra doveva restare a terra");
+            if (Campo(r2, "passati") != 1 || !sparita) Male("dopo 10 minuti la pietra doveva sparire da terra");
+            if (covo2 < 0 || voci2.Length != 1 || voci2[0] != $"{(int)ItemType.Stone}:0:12:-1")
+                Male("la pietra doveva entrare nel bottino di un covo, tale e quale");
+
+            // ---- 3. Il custode lascia il bottino ----
+            if (covo2 >= 0)
+            {
+                var prima = s.ChiediAdmin("robaterra", "robaterra: ") ?? "";
+                var ab = s.ChiediAdmin($"covi abbatti {covo2}", "covo: ") ?? "";
+                var dopo = s.ChiediAdmin("robaterra", "robaterra: ") ?? "";
+                var (covo3, _) = DoveEIlBottino();
+                Console.WriteLine($"  custode del covo {covo2} abbattuto: {ab}; roba a terra da {Campo(prima, "a terra")} a {Campo(dopo, "a terra")}");
+                if (!ab.EndsWith(", bottino 1")) Male("il custode doveva lasciare il bottino (una voce)");
+                if (Campo(dopo, "a terra") - Campo(prima, "a terra") != 2)
+                    Male("a terra dovevano comparire il cristallo del custode e la pietra");
+                if (covo3 >= 0) Male("abbattuto il custode, nessun covo doveva avere ancora bottino");
+            }
+        }
+        finally
+        {
+            s.Admin("robaterra dado caso");
+            s.Admin("covi dado caso");
+            s.Admin("covi bottino svuota");
+            s.Admin("covi matura");
+            s.Admin("contacristalli azzera");
+            s.Admin("sethp 1000");
+            s.Dotazione(ItemType.None, ItemType.None, SideItemType.None);
+            s.Admin("clearinv");
+            s.Admin("tp 30 30");
+            Pausa(2);
+            s.Admin("covi via");
+            Pausa(0.5);
+        }
+
+        if (ok) Console.WriteLine("  OK: morendo la meta' che si distruggeva va ai Radicati con l'usura piena; la roba a terra da 10 minuti pure; il custode del covo la lascia");
+        return ok;
+    }
+
     /// Prima del riavvio: un covo Epico svuotato dalla fazione della sonda, e
     /// la sonda dentro la copia del covo Raro (A9m2).
     public static bool CoviPrepara(string token, string host, int port)
@@ -16970,12 +17137,27 @@ static class Regole
         using var s = new Sonda(token, host, port);
         if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
         s.Admin("covi torna");
+        s.Admin("covi bottino svuota");   // niente bottino lasciato dalle altre prove (T3e1)
         s.Admin("covi matura");
         s.Admin("segnoprova si");
         if (!TrovaCovo(s, 3, out int ep, out float ex, out float ez) ||
             !TrovaCovo(s, 2, out int ra, out float rx, out float rz, out ulong ingresso))
         { Console.WriteLine("  FALLITA: covi non trovati"); return false; }
         var b = s.ChiediAdmin($"covi abbatti {ep}", "covo: ");
+        // Il bottino dei Radicati si salva col covo (T3e1): sette legni persi
+        // morendo, col dado fissato sui Radicati. Dopo l'abbattimento, che non
+        // li lasci a terra se toccano proprio a quel covo.
+        s.Admin("clearinv");
+        s.Admin("give Wood 7");
+        s.Attendi(() => s.Quanti(ItemType.Wood) == 7, 10);
+        s.ChiediAdmin("robaterra dado radicati", "robaterra: ");
+        float mx = s.X, mz = s.Z;
+        s.Admin("kill");
+        s.Attendi(() => s.Quanti(ItemType.Wood) == 0, 20);
+        s.Attendi(() => Dist(s.X, s.Z, mx, mz) > 5f, 20);
+        s.ChiediAdmin("robaterra dado caso", "robaterra: ");
+        s.Admin("sethp 1000");
+        var bottino = s.ChiediAdmin("covi bottino", "bottino: ");
         // Un altro covo dell'Epico diventa del Precursore (A9n): i covi 2, 3 e
         // 4 sono gli Epici. Forzato: a fine giro il mondo puo' essere al tetto.
         s.Admin("covi precursore via");
@@ -16992,9 +17174,11 @@ static class Regole
         int contoCovi = Sonda.Numero(s.StatoPrecursori(), "covi");
         System.IO.File.WriteAllText(FileCovi, string.Create(Inv, $"{ep};{ex:F2};{ez:F2};{ra};{fazione};{pre}"));
         Console.WriteLine($"  covi prima del riavvio: {b}; Epico {ep}: {st}; dentro il Raro {ra}: {(entrata ? "si" : "no")}, {sr}; " +
-                          $"del Precursore {pre}: {sp}; nel conto dei Precursori: {contoCovi}");
+                          $"del Precursore {pre}: {sp}; nel conto dei Precursori: {contoCovi}; {bottino}");
         bool ok = st != null && Campo(st, "custode") == 0 && Campo(st, "vinto") == fazione && entrata &&
                   Campo(sr, "dentro") == 1;
+        if (Campo(bottino, "pezzi") != 7 || Campo(bottino, "pile") != 1)
+        { Console.WriteLine("  FALLITA: morendo col dado sui Radicati, sette legni dovevano entrare nel bottino di un covo"); ok = false; }
         if (mp.Messi != 1 || mp.Covo != pre || Campo(sp, "grado") != 4 || Campo(sp, "precursore") != 1 || contoCovi != 1)
         { Console.WriteLine($"  FALLITA: il covo {pre} doveva essere del Precursore, e contare 1 nel tetto"); ok = false; }
         // Le prove di persistenza dopo questa girano senza covi: chi e' dentro
@@ -17016,6 +17200,12 @@ static class Regole
             s.Admin("covi torna");
             if (!TrovaCovo(s, 3, out int n, out float x, out float z))
             { Console.WriteLine("  FALLITA: covi non trovati dopo il riavvio"); return false; }
+            // Il bottino lasciato da CoviPrepara c'e' ancora (T3e1).
+            var bottino = s.ChiediAdmin("covi bottino", "bottino: ");
+            Console.WriteLine($"  dopo il riavvio: {bottino}");
+            if (Campo(bottino, "pezzi") < 7 || Campo(bottino, "pile") < 1)   // altre prove possono aggiungere
+            { Console.WriteLine("  FALLITA: i sette legni del bottino dovevano esserci ancora dopo il riavvio"); return false; }
+            s.Admin("covi bottino svuota");
             var st = s.ChiediAdmin($"covi stato {ep}", "covo: ");
             var sr = s.ChiediAdmin($"covi stato {ra}", "covo: ");
             Console.WriteLine($"  covi dopo il riavvio: Epico {n} a ({x:F2}, {z:F2}): {st}; Raro {ra}: {sr}");
