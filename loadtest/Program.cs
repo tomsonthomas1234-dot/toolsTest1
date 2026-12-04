@@ -271,6 +271,8 @@ if (modoRegole)
         ("evoluzioni del mago",     () => Regole.EvoluzioniDelMago(tokens[1], tokens[0], host, port)),
         // Verso la fine: i due Doni che usa restano ai Radicati fino al giro dopo (T3e2).
         ("doni ai radicati",        () => Regole.DoniAiRadicati(tokens[1], tokens[0], host, port)),
+        // Anche questa: il Dono consumato resta ai Radicati fino al giro dopo (T3d).
+        ("usura ai radicati",       () => Regole.UsuraAiRadicati(tokens[1], host, port)),
         ("affioramento",            () => Regole.LAffioramento(tokens[1], tokens[0], host, port)),
         ("silenzio",                () => Regole.Silenzio(tokens[0], TokenBersaglio(), host, port)),
         ("bando",                   () => Regole.Bando(tokens[0], TokenBersaglio, host, port)),
