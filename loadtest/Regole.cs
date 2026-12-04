@@ -6177,6 +6177,8 @@ static class Regole
                 (CrystalType.Precursor, "lieve", -1,        189, 193, false),
                 (CrystalType.Precursor, "grave", -1,        0,   193, true),
             };
+            var raggi = new Dictionary<CrystalType, float>();
+            uint UltimaCicatrice() { lock (s.Cicatrici) return s.Cicatrici.Count == 0 ? 0u : s.Cicatrici.Max(x => x.Id); }
             foreach (var c in casi)
             {
                 string cosa = $"{c.G} {c.Grave}";
@@ -6185,9 +6187,23 @@ static class Regole
                 s.Attendi(() => ChunkPiuArido(s) == 255 && Malus(s).Length == 0, 5);
                 int chat0;
                 lock (s.Chat) chat0 = s.Chat.Count;
+                uint cic0 = UltimaCicatrice();
 
                 var r = Rito(c.G, c.Grave, cosa);
                 if (r == null) continue;
+                if (c.Cicatrice)
+                {
+                    // T3f: il raggio della cicatrice nuova, come la vede il client.
+                    s.Attendi(() => UltimaCicatrice() > cic0, 4);
+                    TerrainScar nuova;
+                    lock (s.Cicatrici) nuova = s.Cicatrici.Where(x => x.Id > cic0).OrderBy(x => x.Id).LastOrDefault();
+                    if (nuova == null) Male($"{cosa}: la cicatrice non e' arrivata alla sonda");
+                    else
+                    {
+                        raggi[c.G] = nuova.Radius;
+                        Console.WriteLine($"    cicatrice {nuova.Id}: raggio {nuova.Radius:F0} m");
+                    }
+                }
                 bool cala = c.AridoMax < 254;
                 if (cala) s.Attendi(() => ChunkPiuArido(s) <= c.AridoMax, 4);
                 s.Attendi(() => Malus(s).Length > 0, 3);
@@ -6213,6 +6229,19 @@ static class Regole
                 bool cicatrice = r.Bane.Contains("voragine") || r.Bane.Contains("annerisce");
                 if (cicatrice != c.Cicatrice) Male(c.Cicatrice ? $"{cosa}: manca la cicatrice del grave" : $"{cosa}: cicatrice senza grave alto");
             }
+
+            // T3f: il grado massimo ferisce una zona grande il doppio. Con la
+            // formula di prima l'Epico va da 26 a 37 m e il Dono di Torak da 38
+            // a 57: raddoppiato, da 76 a 114. Che sia solo "piu' larga
+            // dell'Epico" era vero anche prima, quindi si guarda la forbice.
+            if (raggi.TryGetValue(CrystalType.Epic, out var rEpico) && raggi.TryGetValue(CrystalType.Precursor, out var rDono))
+            {
+                Console.WriteLine($"  cicatrici: Epico {rEpico:F0} m, Dono di Torak {rDono:F0} m");
+                if (rEpico < 26f || rEpico > 37f) Male($"la cicatrice Epica ({rEpico:F0} m) e' fuori da 26-37 m: e' cambiata anche lei");
+                if (rDono <= rEpico) Male("la cicatrice del Dono di Torak non e' piu' larga di quella Epica");
+                if (rDono < 76f || rDono > 114f) Male($"la cicatrice del Dono di Torak ({rDono:F0} m) e' fuori da 76-114 m: non e' il doppio");
+            }
+            else Male("mancano i raggi delle cicatrici Epica e del Dono di Torak");
 
             // 2. le statistiche nuove delle armature: in sedici conti Comuni
             //    almeno una delle tre esce (non succede una volta su duemila).
@@ -6272,7 +6301,7 @@ static class Regole
             if (raro < 86000) Male("il Raro grave non durava un giorno");
             if (Malus(s).Length != 0) Male("il malus del Raro grave c'e' ancora dopo 25 ore di server acceso");
 
-            if (ok) Console.WriteLine("  OK: durate nuove a server acceso, il mondo paga Epico e Dono di Torak, cicatrice col grave");
+            if (ok) Console.WriteLine("  OK: durate nuove a server acceso, il mondo paga Epico e Dono di Torak, cicatrice col grave, larga il doppio per il Dono di Torak");
             return ok;
         }
         finally
