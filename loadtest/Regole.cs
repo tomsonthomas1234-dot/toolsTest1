@@ -14804,7 +14804,7 @@ static class Regole
             int tetto = Sonda.Numero(inizio, "tetto"), catalogo = Sonda.Numero(inizio, "catalogo");
             if (catalogo != 20 || tetto != 24) Male($"attesi catalogo 20 e tetto 24, non {catalogo} e {tetto}");
 
-            string[] voci = { "zaini", "scollegati", "bauli", "a terra", "echi", "orda", "doni", "abilita uniche" };
+            string[] voci = { "zaini", "scollegati", "bauli", "a terra", "echi", "orda", "doni", "abilita uniche", "covi" };
 
             // Aspetta che le voci siano quelle di partenza piu' gli scarti dati,
             // e il totale la loro somma (le voci non dette non si devono muovere).
@@ -14925,6 +14925,160 @@ static class Regole
         return ok;
     }
 
+
+    // ---- i Precursori nei covi (A9n) -------------------------------------------
+    //
+    // Sotto il tetto un covo Epico dell'isola centrale diventa del Precursore:
+    // custode e guardie piu' forti, e il custode lascia il Precursore. Uno solo
+    // per volta, mai sopra il tetto, e al ripopolamento torna Epico se non c'e'
+    // piu' posto. Il Precursore che aspetta nel covo conta nel tetto (voce
+    // "covi"). Sul server delle prove la nascita non parte da sola: la si
+    // chiede con "covi precursore", che fa lo stesso controllo del tick.
+
+    /// "covi: messi 1, covo 2, del precursore 1" -> (messi, covo, quanti).
+    static (int Messi, int Covo, int Del) LeggiMessi(string r) =>
+        (Campo(r, "messi"), Campo(r, "covo"), Campo(r, "del precursore"));
+
+    public static bool PrecursoriNeiCovi(string tokenA, string tokenB, string host, int port)
+    {
+        Console.WriteLine("--- precursori nei covi: sotto il tetto un covo Epico diventa del Precursore, uno solo, mai sopra il tetto");
+
+        using var a = new Sonda(tokenA, host, port);
+        if (!a.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+        void Pausa(double secondi) => a.Attendi(() => false, secondi);
+        string Stato(int n) => a.ChiediAdmin($"covi stato {n}", "covo: ");
+        (int Messi, int Covo, int Del) Metti() => LeggiMessi(a.ChiediAdmin("covi precursore", "covi: "));
+
+        try
+        {
+            a.Admin("covi torna");
+            a.Admin("setvitality 1");
+            a.Admin("covi precursore via");
+            a.Admin("covi precursore auto no");
+            a.Admin("covi matura");
+            a.Admin("covi dado no");
+            a.Admin("contacristalli azzera");
+            a.Admin("clearinv");
+            a.ChiediAdmin("segnoprova si", "segno di prova: ");
+            Pausa(1.5);
+
+            var inizio = a.StatoPrecursori();
+            Console.WriteLine($"  all'inizio: {Sonda.Descrivi(inizio)}");
+            int tetto = Sonda.Numero(inizio, "tetto"), totale0 = Sonda.Numero(inizio, "totale");
+            if (Sonda.Numero(inizio, "covi") != 0) Male("all'inizio nessun covo doveva essere del Precursore");
+            if (tetto - totale0 < 2) { Male($"il mondo di prova e' gia' quasi al tetto ({totale0} su {tetto})"); return false; }
+
+            // Aspetta il conto: totale e voce dei covi.
+            bool Conto(string passo, int totale, int covi, int aTerra = -1)
+            {
+                Dictionary<string, string> st = null;
+                bool Giusto()
+                {
+                    st = a.StatoPrecursori();
+                    return Sonda.Numero(st, "totale") == totale && Sonda.Numero(st, "covi") == covi &&
+                           (aTerra < 0 || Sonda.Numero(st, "a terra") == aTerra) &&
+                           st.GetValueOrDefault("posto") == (totale < tetto ? "si" : "no");
+                }
+                bool bene = Giusto();
+                for (int i = 0; i < 10 && !bene; i++) { Pausa(0.5); bene = Giusto(); }
+                Console.WriteLine($"  {passo}: {Sonda.Descrivi(st)}");
+                if (!bene) Male($"{passo}: attesi totale {totale} e covi {covi}" + (aTerra >= 0 ? $" e a terra {aTerra}" : ""));
+                return bene;
+            }
+
+            // ---- Sotto il tetto un covo Epico diventa del Precursore ----
+            var m = Metti();
+            Console.WriteLine($"  primo controllo: messi {m.Messi}, covo {m.Covo}, del precursore {m.Del}");
+            if (m.Messi != 1 || m.Covo < 0 || m.Del != 1) { Male("sotto il tetto un covo doveva diventare del Precursore"); return false; }
+            int del = m.Covo;
+            Conto("il Precursore nel covo conta nel tetto", totale0 + 1, 1);
+
+            var st = Stato(del);
+            Console.WriteLine($"  covo {del}: {st}");
+            if (Campo(st, "grado") != 4 || Campo(st, "precursore") != 1 || Campo(st, "isola") != 3 ||
+                Campo(st, "custode") != 1 || Campo(st, "piena") != 1000 || Campo(st, "danno") != 40 ||
+                Campo(st, "guardie") != 4 || Campo(st, "gtipo") != (int)EntityType.RootSentinel ||
+                Campo(st, "gpiena") != 320 || Campo(st, "gdanno") != 36)
+                Male("il covo del Precursore doveva stare al centro, col custode da 1000 e 40 e quattro sentinelle da 320 e 36");
+
+            // L'ingresso lo dice al client: grado 4.
+            if (!TrovaCovo(a, 4, out int n4, out float ix, out float iz, out ulong ingresso) || n4 != del)
+                Male($"\"covi trova 4\" doveva dare il covo {del}, non {n4}");
+            else
+            {
+                a.Admin($"tp {(ix + 10f).ToString(Inv)} {iz.ToString(Inv)}");
+                a.Attendi(() => Dist(a.X, a.Z, ix + 10f, iz) < 1f, 8);
+                if (!a.Attendi(() => a.Visto(ingresso) != null, 6)) Male("l'ingresso del covo del Precursore non si vede");
+                else if ((int)a.Visto(ingresso).Extra3 != 4) Male($"l'ingresso arriva col grado {a.Visto(ingresso).Extra3}, non 4");
+                a.Admin("tp 30 30");
+            }
+
+            // ---- Mai due ----
+            m = Metti();
+            if (m.Messi != 0 || m.Del != 1) Male($"con un covo del Precursore gia' in campo non ne doveva nascere un altro (messi {m.Messi}, del precursore {m.Del})");
+            Conto("ancora uno solo", totale0 + 1, 1);
+
+            // ---- Il custode lascia il Precursore: si sposta, non nasce ----
+            var b = a.ChiediAdmin($"covi abbatti {del}", "covo: ");
+            Console.WriteLine($"  custode abbattuto: {b}");
+            if (b == null || !b.Contains("grado 4") || !b.Contains("quanti 1") || !b.Contains("bonus 0"))
+                Male("il custode del covo del Precursore doveva lasciare un Precursore, uno solo");
+            Conto("il Precursore e' a terra, non piu' nel covo", totale0 + 1, 0, Sonda.Numero(inizio, "a terra") + 1);
+            m = Metti();
+            if (m.Messi != 0) Male("col covo del Precursore svuotato non ne doveva nascere un altro altrove");
+
+            // ---- Al ripopolamento, al tetto, torna Epico ----
+            a.Admin("contacristalli azzera");
+            Conto("tolto quello a terra", totale0, 0);
+            a.Admin($"give Crystal {tetto - totale0} Precursor");
+            Conto("al tetto", tetto, 0);
+            a.Admin("covi matura");
+            Pausa(0.5);
+            st = Stato(del);
+            Console.WriteLine($"  ripopolato al tetto: {st}");
+            if (Campo(st, "grado") != 3 || Campo(st, "precursore") != 0 || Campo(st, "custode") != 1 || Campo(st, "piena") != 600)
+                Male("ripopolato senza posto sotto il tetto, il covo doveva tornare Epico, col custode da 600");
+            m = Metti();
+            if (m.Messi != 0 || m.Del != 0) Male($"al tetto nessun covo doveva diventare del Precursore (messi {m.Messi}, del precursore {m.Del})");
+            Conto("sempre al tetto", tetto, 0);
+
+            // ---- Uno in meno: c'e' di nuovo posto ----
+            a.Admin("clearinv");
+            Conto("A si svuota", totale0, 0);
+            m = Metti();
+            if (m.Messi != 1 || m.Covo < 0) Male("con di nuovo posto un covo doveva tornare del Precursore");
+            else if (Campo(Stato(m.Covo), "isola") != 3) Male("il covo del Precursore doveva essere uno del centro");
+            Conto("di nuovo uno nel covo", totale0 + 1, 1);
+
+            // ---- Da solo, col tick ----
+            a.Admin("covi precursore via");
+            Conto("tolto", totale0, 0);
+            a.Admin("covi precursore auto si");
+            bool solo = a.Attendi(() => Sonda.Numero(a.StatoPrecursori(), "covi") == 1, 75);
+            a.Admin("covi precursore auto no");
+            if (!solo) Male("col controllo automatico un covo doveva diventare del Precursore entro un minuto");
+            Conto("il tick ne ha messo uno", totale0 + 1, 1);
+        }
+        finally
+        {
+            a.Admin("covi precursore auto no");
+            a.Admin("covi precursore via");
+            a.Admin("contacristalli azzera");
+            a.Admin("clearinv");
+            a.Admin("covi dado caso");
+            a.Admin("covi matura");
+            a.Admin("tp 30 30");
+            Pausa(2);
+            a.Admin("covi via");
+            Pausa(0.5);
+        }
+
+        if (ok) Console.WriteLine("  OK: sotto il tetto un covo Epico diventa del Precursore, uno solo, piu' forte; il Precursore conta nel tetto; al tetto il covo torna Epico");
+        return ok;
+    }
     // ---- i Radicati (A9d) ------------------------------------------------------
     //
     // Le guardie dei cristalli. Le altre prove girano senza ("radicati via",
@@ -16731,6 +16885,11 @@ static class Regole
             !TrovaCovo(s, 2, out int ra, out float rx, out float rz, out ulong ingresso))
         { Console.WriteLine("  FALLITA: covi non trovati"); return false; }
         var b = s.ChiediAdmin($"covi abbatti {ep}", "covo: ");
+        // Un altro covo dell'Epico diventa del Precursore (A9n): i covi 2, 3 e
+        // 4 sono gli Epici. Forzato: a fine giro il mondo puo' essere al tetto.
+        s.Admin("covi precursore via");
+        int pre = new[] { 2, 3, 4 }.First(i => i != ep);
+        var mp = LeggiMessi(s.ChiediAdmin($"covi precursore forza {pre}", "covi: "));
         s.Admin($"tp {(rx + 2f).ToString(Inv)} {rz.ToString(Inv)}");
         s.Attendi(() => Dist(s.X, s.Z, rx + 2f, rz) < 1f, 8);
         bool entrata = PortaDelCovo(s, ingresso, DenAction.Enter);
@@ -16738,10 +16897,15 @@ static class Regole
         var st = s.ChiediAdmin($"covi stato {ep}", "covo: ");
         var sr = s.ChiediAdmin($"covi stato {ra}", "covo: ");
         int fazione = Campo(st, "tua");
-        System.IO.File.WriteAllText(FileCovi, string.Create(Inv, $"{ep};{ex:F2};{ez:F2};{ra};{fazione}"));
-        Console.WriteLine($"  covi prima del riavvio: {b}; Epico {ep}: {st}; dentro il Raro {ra}: {(entrata ? "si" : "no")}, {sr}");
+        var sp = s.ChiediAdmin($"covi stato {pre}", "covo: ");
+        int contoCovi = Sonda.Numero(s.StatoPrecursori(), "covi");
+        System.IO.File.WriteAllText(FileCovi, string.Create(Inv, $"{ep};{ex:F2};{ez:F2};{ra};{fazione};{pre}"));
+        Console.WriteLine($"  covi prima del riavvio: {b}; Epico {ep}: {st}; dentro il Raro {ra}: {(entrata ? "si" : "no")}, {sr}; " +
+                          $"del Precursore {pre}: {sp}; nel conto dei Precursori: {contoCovi}");
         bool ok = st != null && Campo(st, "custode") == 0 && Campo(st, "vinto") == fazione && entrata &&
                   Campo(sr, "dentro") == 1;
+        if (mp.Messi != 1 || mp.Covo != pre || Campo(sp, "grado") != 4 || Campo(sp, "precursore") != 1 || contoCovi != 1)
+        { Console.WriteLine($"  FALLITA: il covo {pre} doveva essere del Precursore, e contare 1 nel tetto"); ok = false; }
         // Le prove di persistenza dopo questa girano senza covi: chi e' dentro
         // esce con loro.
         s.Admin("covi via");
@@ -16774,10 +16938,21 @@ static class Regole
             // nessuno e' dentro.
             if (Campo(sr, "custode") != 1 || Campo(sr, "guardie") != 3 || Campo(sr, "dentro") != 0)
             { Console.WriteLine("  FALLITA: dopo il riavvio la copia del covo Raro doveva essere nuova, piena e vuota"); ok = false; }
+
+            // Il covo del Precursore (A9n): lo stesso, e nessuno in piu'.
+            int pre = int.Parse(p[5]);
+            var sp = s.ChiediAdmin($"covi stato {pre}", "covo: ");
+            var mp = LeggiMessi(s.ChiediAdmin("covi precursore", "covi: "));
+            int contoCovi = Sonda.Numero(s.StatoPrecursori(), "covi");
+            Console.WriteLine($"  del Precursore {pre} dopo il riavvio: {sp}; controllo: messi {mp.Messi}, del precursore {mp.Del}; nel conto: {contoCovi}");
+            if (Campo(sp, "grado") != 4 || Campo(sp, "precursore") != 1 || Campo(sp, "custode") != 1 ||
+                mp.Messi != 0 || mp.Del != 1 || contoCovi != 1)
+            { Console.WriteLine($"  FALLITA: dopo il riavvio il covo {pre} doveva restare del Precursore, l'unico, contato una volta"); ok = false; }
             return ok;
         }
         finally
         {
+            s.Admin("covi precursore via");
             s.Admin("tp 30 30");
             s.Admin("covi via");
             s.Attendi(() => false, 0.5);

@@ -184,6 +184,8 @@ if (modoRegole)
         // Presto: per provare la soglia il mondo non deve essere gia' pieno di
         // Precursori lasciati dalle prove di dopo.
         ("tetto dei precursori",    () => Regole.TettoDeiPrecursori(tokens[1], tokens[0], host, port)),
+        // Anche questa vuole il mondo lontano dal tetto (A9n).
+        ("precursori nei covi",     () => Regole.PrecursoriNeiCovi(tokens[1], tokens[0], host, port)),
         ("carestia",                () => Regole.Carestia(tokens[1], tokens[0], host, port)),
         ("echi",                    () => Regole.Echi(tokens[1], tokens[0], host, port)),
         ("riparazione",             () => Regole.Riparazione(tokens[1], tokens[0], host, port)),
