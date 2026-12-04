@@ -9,7 +9,7 @@ ogni volta, e "consenti sempre" non serve a niente.
 
 | comando | cosa fa |
 |---|---|
-| `build.ps1` | ferma il server, compila `shared`, game server e web API, e se Unity è chiuso lancia `BatchVerify` sul client |
+| `build.ps1` | ferma il server, compila `shared`, game server e web API, e se Unity è chiuso lancia `BatchVerify` sul client; l ultima riga dice "client verificato", "CLIENT CON PROBLEMI" o "CLIENT NON VERIFICATO" (Unity aperto, Unity che non parte, client che non compila) |
 | `run.ps1` | avvia web API e game server veri, fermando prima le istanze vere già attive; non fa niente se stanno girando le prove |
 | `ship.ps1` | committa e pusha i repository che hanno modifiche **e** un messaggio pronto in `msg/` |
 
