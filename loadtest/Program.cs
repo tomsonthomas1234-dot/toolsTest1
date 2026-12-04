@@ -210,6 +210,7 @@ if (modoRegole)
         ("tiro nuovo",              () => Regole.TiroNuovo(tokens[4], host, port)),
         ("doni di torak",           () => Regole.DoniDiTorak(tokens[4], tokens[1], host, port)),
         ("conti nuovi",             () => Regole.ContiNuovi(tokens[4], tokens[0], host, port)),
+        ("terra ferita",            () => Regole.TerraFerita(tokens[4], tokens[0], host, port)),
         // Dopo il santuario: controlla anche che i suoi riti siano nel resoconto.
         ("resoconto del mondo",     () => Regole.ResocontoDelMondo(tokens[4], host, port)),
         ("persistenza al rientro",  () => Regole.PersistenzaAlRientro(tokens[3], host, port)),
