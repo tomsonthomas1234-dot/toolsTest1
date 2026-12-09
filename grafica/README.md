@@ -1,0 +1,57 @@
+# Grafica: la strada a costo zero
+
+Decisa con Tommaso il 9 dicembre, dopo la scena di prova: niente più forme a
+blocchi né pacchetti low-poly. Si punta a una grafica liscia e realistica, al
+livello di Mount & Blade Warband come minimo, **senza spendere**: solo asset
+gratuiti e liberi, più quello che si genera e si modella qui con Blender.
+
+La scena che lo dimostra è `Assets/Editor/ProvaStile.cs` nel client
+(menu o batch `-executeMethod ProvaStile.Prepara`, poi `ProvaStile.Foto`):
+una radura con alberi, rocce, fuoco, contadino, popolana e soldato armato.
+Foto in `tools/logs/screenshot/provastile-*.png`.
+
+## Da dove viene ogni cosa
+
+| cosa | fonte | licenza | dove sta |
+|---|---|---|---|
+| texture del suolo, rocce, cespugli, erba, legno, barili | Poly Haven | CC0 | `asset-esterni/polyhaven` |
+| stoffe, cuoio, maglia di ferro | Poly Haven e ambientCG | CC0 | `asset-esterni/stoffe` |
+| corpi, pelle, capelli, occhi, vestiti di base | MakeHuman (MPFB 2.0.18 in Blender) | CC0 | `asset-esterni/mpfb` |
+| animazioni | Mixamo (serve l'account di Tommaso: le scarica il coordinatore) | gratuite, uso nei giochi permesso | `asset-esterni/mixamo` |
+| alberi | Sapling Tree Gen (Blender) | i modelli sono nostri; **corteccia e foglie del pacchetto sono GPL-3**: da cambiare prima di distribuire il gioco | `asset-esterni/sapling` |
+| spada e scudo | modellati qui (`armi.py`) | nostri | `asset-esterni/mpfb/uscita/armi` |
+
+Gli asset non stanno in git (circa 3 GB). Quelli pronti per Unity stanno in
+`C:\precursori\asset-esterni\unity\ProvaStile`; `collega-asset.ps1` li
+collega in `Assets/ProvaStile` del client.
+
+Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.exe`
+(con MPFB e Sapling già installati nella sua cartella `portable`).
+
+## Gli script
+
+- `crea_personaggio.py` — un personaggio MakeHuman con scheletro `mixamo_unity`, pronto per Unity.
+  `blender -b --python crea_personaggio.py -- <uscita> <nome> <sesso 0..1> <pelle> <capelli> x <stile>`
+  con stile `contadino`, `popolana` o `soldato` (vedi `medioevo.STILI`). Toglie la pelle sotto i
+  vestiti: **niente pezzi di corpo che bucano i vestiti**.
+- `medioevo.py` — rende medievali i vestiti di MakeHuman: ogni pezzo (camicia, pantaloni...) prende
+  una stoffa ripetuta sulla sua UV tenendo le pieghe originali; `allunga` fa di una camicia una tunica
+  o di una gonna corta una gonna lunga; `fascia` ritaglia cinture e gambali dal vestito sotto (stessi
+  pesi, si muovono con lui); `metallo` scrive la mappa per la maglia di ferro lucida.
+- `armi.py` — spada e scudo tondo. In Unity `ProvaStile.Arma` li aggancia alle ossa della mano e
+  dell'avambraccio guardando la posa.
+- `genera_albero.py` — un albero Sapling a risoluzione da gioco (70-105 mila triangoli, foglie ritagliate).
+  `blender -b --python genera_albero.py -- <preset> <seme> <uscita> <nome> <foglie>`.
+- `catalogo_vestiti.py`, `render_veloce.py`, `render_modello.py`, `conta.py` — foto e conteggi per controllare.
+- `polyhaven-scarica.sh`, `stoffe-scarica.sh` — cosa è stato scaricato e da dove (rifarli scarica di nuovo).
+
+## Cose imparate (non rifarle sbagliate)
+
+- Gli alberi di Poly Haven sono da film (2-7 milioni di triangoli): inutilizzabili, e decimati diventano scheletri.
+- I modelli Poly Haven hanno più varianti e LOD nello stesso FBX: se ne tiene una (`TieniUnaVariante`).
+- Il braciere e gli alberi Sapling arrivano coricati: vanno raddrizzati.
+- Unity in posa ad A: lo scheletro di riferimento va messo a T (`ProvaStile.Prepara`), sennò le animazioni
+  portano le braccia dietro la schiena. La mappa umanoide di MPFB va scritta a mano (`MappaMixamo`).
+- Texture con lo stesso nome in cartelle diverse: Unity le confonde. Ogni personaggio ha i suoi file col
+  suo nome davanti.
+- Questo PC ha una MX350 da 2 GB: scene troppo pesanti fanno cadere Unity (D3D11 "device removed").
