@@ -151,6 +151,7 @@ if (modoRegole)
     {
         ("tetto di strutture",      () => Regole.TettoStrutture(tokens[0], host, port)),
         ("palizzate",               () => Regole.Palizzate(tokens[0], tokens[1], host, port)),
+        ("coste storte",            () => Regole.Coste(tokens[0], host, port)),
         ("rinascita allo stendardo",() => Regole.RinascitaAlloStendardo(tokens[0], host, port)),
         ("territorio",              () => Regole.Territorio(tokens[0], tokens[1], host, port)),
         ("riparazione stendardo",   () => Regole.RiparazioneStendardo(tokens[0], host, port)),

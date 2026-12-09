@@ -953,6 +953,59 @@ static class Regole
         return true;
     }
 
+    // ---- coste storte (G13c) ---------------------------------------------------
+
+    /// La terra esce dal quadrato dei chunk con la costa di Costa (shared), la
+    /// stessa che il client disegna. Dove il client mostra terra si cammina,
+    /// dove mostra acqua si nuota: anche dentro un chunk che per il server e
+    /// "mare". Lato sud dell'isola della fazione 1 (chunk 1..5, bordo a z=-320),
+    /// a meta lato, dove la terra esce di piu.
+    public static bool Coste(string token, string host, int port)
+    {
+        Console.WriteLine("--- coste storte: sulla spiaggia nuova si cammina, al largo si nuota");
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: handshake non completato"); return false; }
+
+        const float X = -400f, Bordo = -320f, Tratto = 9f;
+        float costa = Bordo;
+        while (Precursori.Shared.World.Costa.Terra(X, costa + 0.25f) && costa < Bordo + 40f) costa += 0.25f;
+        float sporge = costa - Bordo;
+        Console.WriteLine($"  la costa esce di {sporge:F1} m dal bordo del chunk");
+        if (sporge < Precursori.Shared.World.Costa.SporgenzaMin)
+        { Console.WriteLine("  FALLITA: la terra non esce dal quadrato"); return false; }
+
+        // un tratto verso +X tutto terra (o tutto mare) secondo Costa
+        bool Tutto(float z, bool terra)
+        {
+            for (float dx = -1f; dx <= Tratto + 1f; dx += 0.5f)
+                if (Precursori.Shared.World.Costa.Terra(X + dx, z) != terra) return false;
+            return true;
+        }
+        float zTerra = Bordo + sporge * 0.5f;     // dentro il chunk di mare, ma terra
+        float zMare  = costa + 14f;               // al largo
+        if (!Tutto(zTerra, true) || !Tutto(zMare, false))
+        { Console.WriteLine("  FALLITA: la prova non trova un tratto pulito di spiaggia e di mare"); return false; }
+
+        float Passo(float z)
+        {
+            s.Admin($"tp {X.ToString(Inv)} {z.ToString(Inv)}");
+            s.Attendi(() => Dist(s.X, s.Z, X, z) < 1.5f, 6);
+            s.Attendi(() => false, 0.4);
+            float x0 = s.X, z0 = s.Z;
+            s.Cammina(1f, 0f, 1.5);
+            s.Attendi(() => false, 0.4);
+            return Dist(s.X, s.Z, x0, z0);
+        }
+        float dTerra = Passo(zTerra);
+        float dMare  = Passo(zMare);
+        Console.WriteLine($"  1,5 s di cammino: {dTerra:F1} m sulla spiaggia nuova (z={zTerra:F1}), {dMare:F1} m al largo (z={zMare:F1})");
+        if (dTerra < 5f)  { Console.WriteLine("  FALLITA: sulla spiaggia nuova si nuota, ma il client la mostra come terra"); return false; }
+        if (dMare > 3f)   { Console.WriteLine("  FALLITA: al largo si cammina, ma il client mostra acqua"); return false; }
+        if (dTerra < dMare * 3f) { Console.WriteLine("  FALLITA: fra spiaggia e mare il passo non cambia"); return false; }
+        Console.WriteLine("  OK: si cammina dove c'e terra e si nuota dove c'e acqua");
+        return true;
+    }
+
     // ---- 2. palizzate ---------------------------------------------------------
 
     public static bool Palizzate(string tokenA, string tokenB, string host, int port)
