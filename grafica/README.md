@@ -63,10 +63,13 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   Dalla popolana fa la donna (G15c2a): camicia da tingere e gonna lunga staccate, la gonna segue l'osso della
   coscia del suo lato, gli stinchi sotto la gonna tolti.
   `blender -b <popolana.blend> --python giocatore.py -- <uscita> giocatore_f 15000`.
-- `strutture.py` — le strutture di legno (G7a): palizzata, banco e baule con tronchi tondi (corteccia
-  `bark_brown_02`), assi smussate (`wood_planks_grey`), ferro e corda. Un FBX per struttura, un oggetto per
-  materiale (`corteccia`, `legno`, `ferro`, `corda`), UV in metri. `blender -b --python strutture.py -- <uscita>`,
-  uscita `asset-esterni/unity/ProvaStile/Generati/Strutture`; li legge `StruttureBuilder.cs`.
+- `strutture.py` — le strutture (G7a, G7b): palizzata, banco e baule con tronchi tondi (corteccia
+  `bark_brown_02`), assi smussate (`wood_planks_grey`), ferro e corda; la fornace di pietra a cupola
+  (`gray_rocks`) con la bocca, la camera annerita e la brace; l'orto (`brown_mud_leaves_01`) in tre FBX, uno
+  per stato (`orto_vuoto`, `orto_cresce`, `orto_pronto`). Un FBX per struttura, un oggetto per materiale
+  (`corteccia`, `legno`, `ferro`, `corda`, `pietra`, `terra`, `fuliggine`, `brace`, `foglia`, `cavolo`), UV in
+  metri. `blender -b --python strutture.py -- <uscita>`, uscita
+  `asset-esterni/unity/ProvaStile/Generati/Strutture`; li legge `StruttureBuilder.cs`.
 - `catalogo_vestiti.py`, `render_veloce.py`, `render_modello.py`, `conta.py` — foto e conteggi per controllare.
 - `polyhaven-scarica.sh`, `stoffe-scarica.sh` — cosa è stato scaricato e da dove (rifarli scarica di nuovo).
 
@@ -97,4 +100,8 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   L'erba (`grass_medium`) invece ha l'alfa già nella foto.
 - Un pezzo fatto faccia per faccia (il coperchio bombato del baule) va cucito (`remove_doubles`) prima di
   ricalcolare le normali: se no ogni faccia è un'isola, il verso viene a caso e in Unity mezzo coperchio sparisce.
+- `bmesh.ops.create_icosphere` con `subdivisions=1` è l'icosaedro nudo (20 facce), non la sfera da 80 di
+  Blender: per un sasso tondo serve `subdivisions=2`.
+- Le superfici aperte (foglie, la camera dentro la fornace) non vanno ripassate col ricalcolo delle normali:
+  le gira a caso. In `strutture.py` stanno in `Pezzi(fissi=...)` e le normali le mette chi le fa.
 - Questo PC ha una MX350 da 2 GB: scene troppo pesanti fanno cadere Unity (D3D11 "device removed").
