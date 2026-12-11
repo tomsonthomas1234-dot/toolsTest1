@@ -4,19 +4,30 @@
 # esporta un FBX con gli oggetti modello_0, modello_1... (senza il suffisso
 # _LODn, cosi Unity non fa un LODGroup suo: lo fa NodiBuilder.cs).
 #
-# Uso: blender -b --python lod_modello.py -- <modello.fbx> <uscita.fbx> <triangoli,triangoli,...>
+# Uso: blender -b --python lod_modello.py -- <modello.fbx> <uscita.fbx> <triangoli,triangoli,...> [pezzi]
 # es.  ... -- tree_stump_01_2k.fbx tree_stump_01_lod.fbx 8000,2500,800
+#
+# pezzi (facoltativo, G14b): i nomi degli oggetti da tenere, separati da
+# virgole; gli altri si buttano. Serve per i set di Poly Haven, che hanno più
+# rocce nello stesso file (rock_moss_set_01_rock04), e per i modelli che hanno
+# già i loro LOD (boulder_01_LOD0: si parte dal più ricco). Più pezzi si
+# uniscono tenendo il posto che hanno nel set.
+# es.  ... -- rock_moss_set_02_2k.fbx pietrisco_lod.fbx 3000,1000,350 rock_moss_set_02_rock08,rock_moss_set_02_rock09
 import bpy, sys, os
 
-entrata, uscita, conti = sys.argv[sys.argv.index("--") + 1:]
+argomenti = sys.argv[sys.argv.index("--") + 1:]
+entrata, uscita, conti = argomenti[:3]
 conti = [int(x) for x in conti.split(",")]
+pezzi = argomenti[3].split(",") if len(argomenti) > 3 else None
 
 for o in list(bpy.data.objects):
     bpy.data.objects.remove(o, do_unlink=True)
 bpy.ops.import_scene.fbx(filepath=entrata)
-mesh = [o for o in bpy.data.objects if o.type == "MESH"]
+mesh = [o for o in bpy.data.objects if o.type == "MESH" and (pezzi is None or o.name in pezzi)]
+if not mesh:
+    raise SystemExit("nessun oggetto da tenere in %s (pezzi: %s)" % (entrata, pezzi))
 for o in list(bpy.data.objects):
-    if o.type != "MESH":
+    if o not in mesh:
         bpy.data.objects.remove(o, do_unlink=True)
 bpy.ops.object.select_all(action="DESELECT")
 for o in mesh:

@@ -48,6 +48,12 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   uscite stanno accanto agli alberi, `asset-esterni/unity/ProvaStile/Alberi/<nome>_lod.fbx`.
 - `lod_modello.py` — livelli di dettaglio col Decimate per un modello solido di Poly Haven che non li ha
   (il ceppo `tree_stump_01`, 41 mila triangoli). `blender -b --python lod_modello.py -- <entrata.fbx> <uscita.fbx> 6000,2000,700`.
+  Un quarto argomento facoltativo dice quali oggetti tenere (G14b): una roccia di un set
+  (`rock_moss_set_01_rock04`), il livello più ricco di un modello che ha già i suoi LOD
+  (`boulder_01_LOD0`), o più sassi uniti come stanno nel set (il pietrisco:
+  `rock_moss_set_02_rock08,rock_moss_set_02_rock09,rock_moss_set_02_rock12`). Le uscite delle pietre
+  stanno accanto ai modelli, `<modello>/<nome>_lod.fbx`; le usa `NodiBuilder.BatchPietre`. Conti usati:
+  rocce 6000,2000,700, pietrisco 4000,1400,450.
 - `catalogo_vestiti.py`, `render_veloce.py`, `render_modello.py`, `conta.py` — foto e conteggi per controllare.
 - `polyhaven-scarica.sh`, `stoffe-scarica.sh` — cosa è stato scaricato e da dove (rifarli scarica di nuovo).
 
@@ -62,5 +68,8 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   suo nome davanti.
 - Le betulle di Sapling sono fatte di migliaia di rametti staccati: il Decimate non le alleggerisce.
   `lod_albero.py` toglie i rametti più corti finché si sta sotto il conto.
+- Delle rocce di Poly Haven solo `boulder_01` ha i suoi LOD, e il più leggero ha ancora 8 mila
+  triangoli: meglio rifarli da `_LOD0` con `lod_modello.py`. I `rock_moss_set` sono sei-sette rocce
+  separate in un file solo, a grandezza vera (1-1,8 m).
 - L'acero1 da solo in un prato sembra un cespuglio storto (chioma fino a terra da un lato): nel gioco non c'è.
 - Questo PC ha una MX350 da 2 GB: scene troppo pesanti fanno cadere Unity (D3D11 "device removed").
