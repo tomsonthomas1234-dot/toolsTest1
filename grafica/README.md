@@ -53,7 +53,9 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   (`boulder_01_LOD0`), o più sassi uniti come stanno nel set (il pietrisco:
   `rock_moss_set_02_rock08,rock_moss_set_02_rock09,rock_moss_set_02_rock12`). Le uscite delle pietre
   stanno accanto ai modelli, `<modello>/<nome>_lod.fbx`; le usa `NodiBuilder.BatchPietre`. Conti usati:
-  rocce 6000,2000,700, pietrisco 4000,1400,450.
+  rocce 6000,2000,700, pietrisco 4000,1400,450. Per i cespugli (G14c) ogni variante di `shrub_02`
+  (`shrub_02_a_LOD0` ... `_d_LOD0`) a 2500,900 in `shrub_02/shrub_02_<x>_lod.fbx`; li legge
+  `ErbaBuilder.BatchCespugli` (solo `modello_0`).
 - `giocatore.py` — il corpo del giocatore (G15b): dal `.blend` del contadino stacca la tunica dai calzoni
   (due materiali, si tinge solo la tunica), fa seguire alla gonna anche le cosce, toglie i calzoni coperti
   e alleggerisce corpo, scarpe e capelli col Decimate fino al conto voluto.
@@ -78,4 +80,10 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
 - L'acero1 da solo in un prato sembra un cespuglio storto (chioma fino a terra da un lato): nel gioco non c'è.
 - Una tunica lunga pesata solo sui fianchi viene bucata dalle cosce appena il personaggio cammina:
   la gonna deve prendere anche i pesi delle gambe (`giocatore.py`).
+- I "cespugli" di Poly Haven sono quasi tutti piantine di 20-40 cm (`shrub_01`, `03`, `04`): l'unico
+  cespuglio da un metro è `shrub_02`. Le sue foglie sono collegate: il Decimate lo porta da 5-9 mila a
+  2500 triangoli senza che si veda (foto `logs/screenshot/g14c-shrub02-decimato.png`).
+- Le foto (`_diff_2k.png`) di cespugli e felci hanno l'alfa pieno: il ritaglio sta in `_alpha_2k.png`.
+  Unity, vedendo l'alfa tutto pieno, lo butta. `ErbaBuilder.ConAlfa` fa una foto nuova con i due insieme.
+  L'erba (`grass_medium`) invece ha l'alfa già nella foto.
 - Questo PC ha una MX350 da 2 GB: scene troppo pesanti fanno cadere Unity (D3D11 "device removed").
