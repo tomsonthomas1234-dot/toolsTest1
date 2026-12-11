@@ -60,6 +60,9 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   (due materiali, si tinge solo la tunica), fa seguire alla gonna anche le cosce, toglie i calzoni coperti
   e alleggerisce corpo, scarpe e capelli col Decimate fino al conto voluto.
   `blender -b <contadino.blend> --python giocatore.py -- <uscita> giocatore_m 15000`. Lo usa `GiocatoreBuilder.cs`.
+  Dalla popolana fa la donna (G15c2a): camicia da tingere e gonna lunga staccate, la gonna segue l'osso della
+  coscia del suo lato, gli stinchi sotto la gonna tolti.
+  `blender -b <popolana.blend> --python giocatore.py -- <uscita> giocatore_f 15000`.
 - `strutture.py` — le strutture di legno (G7a): palizzata, banco e baule con tronchi tondi (corteccia
   `bark_brown_02`), assi smussate (`wood_planks_grey`), ferro e corda. Un FBX per struttura, un oggetto per
   materiale (`corteccia`, `legno`, `ferro`, `corda`), UV in metri. `blender -b --python strutture.py -- <uscita>`,
@@ -84,6 +87,8 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
 - L'acero1 da solo in un prato sembra un cespuglio storto (chioma fino a terra da un lato): nel gioco non c'è.
 - Una tunica lunga pesata solo sui fianchi viene bucata dalle cosce appena il personaggio cammina:
   la gonna deve prendere anche i pesi delle gambe (`giocatore.py`).
+- Una gonna lunga fino alle caviglie, sopra gambe intere: gli stinchi la bucano appena si cammina. Vanno tolti
+  (`giocatore.py`, `STINCHI`); nell'affondo del colpo la gonna dietro fa ancora una punta verso terra.
 - I "cespugli" di Poly Haven sono quasi tutti piantine di 20-40 cm (`shrub_01`, `03`, `04`): l'unico
   cespuglio da un metro è `shrub_02`. Le sue foglie sono collegate: il Decimate lo porta da 5-9 mila a
   2500 triangoli senza che si veda (foto `logs/screenshot/g14c-shrub02-decimato.png`).
