@@ -48,6 +48,10 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   uscite stanno accanto agli alberi, `asset-esterni/unity/ProvaStile/Alberi/<nome>_lod.fbx`.
 - `lod_modello.py` — livelli di dettaglio col Decimate per un modello solido di Poly Haven che non li ha
   (il ceppo `tree_stump_01`, 41 mila triangoli). `blender -b --python lod_modello.py -- <entrata.fbx> <uscita.fbx> 6000,2000,700`.
+- `giocatore.py` — il corpo del giocatore (G15b): dal `.blend` del contadino stacca la tunica dai calzoni
+  (due materiali, si tinge solo la tunica), fa seguire alla gonna anche le cosce, toglie i calzoni coperti
+  e alleggerisce corpo, scarpe e capelli col Decimate fino al conto voluto.
+  `blender -b <contadino.blend> --python giocatore.py -- <uscita> giocatore_m 15000`. Lo usa `GiocatoreBuilder.cs`.
 - `catalogo_vestiti.py`, `render_veloce.py`, `render_modello.py`, `conta.py` — foto e conteggi per controllare.
 - `polyhaven-scarica.sh`, `stoffe-scarica.sh` — cosa è stato scaricato e da dove (rifarli scarica di nuovo).
 
@@ -63,4 +67,6 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
 - Le betulle di Sapling sono fatte di migliaia di rametti staccati: il Decimate non le alleggerisce.
   `lod_albero.py` toglie i rametti più corti finché si sta sotto il conto.
 - L'acero1 da solo in un prato sembra un cespuglio storto (chioma fino a terra da un lato): nel gioco non c'è.
+- Una tunica lunga pesata solo sui fianchi viene bucata dalle cosce appena il personaggio cammina:
+  la gonna deve prendere anche i pesi delle gambe (`giocatore.py`).
 - Questo PC ha una MX350 da 2 GB: scene troppo pesanti fanno cadere Unity (D3D11 "device removed").
