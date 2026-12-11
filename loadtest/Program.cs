@@ -163,6 +163,9 @@ if (modoRegole)
         ("bastone e scudo",         () => Regole.BastoneEScudo(tokens[1], host, port)),
         ("armature",                () => Regole.Armature(tokens[1], host, port)),
         ("armatura vista dagli altri", () => Regole.ArmaturaVistaDagliAltri(tokens[1], tokens[0], host, port)),
+        // G15c: sonda0017, account suo e mai entrato, cosi' non ha ancora scelto
+        // il corpo (la 16 e' il bersaglio della moderazione).
+        ("corpo scelto",            () => Regole.CorpoScelto(TokenSonda(17), tokens[0], host, port)),
         ("mangiare cura",           () => Regole.MangiareCura(tokens[1], host, port)),
         ("bauli",                   () => Regole.Bauli(tokens[1], host, port)),
         ("agricoltura",             () => Regole.Agricoltura(tokens[1], host, port)),

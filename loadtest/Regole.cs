@@ -2414,6 +2414,90 @@ static class Regole
         return ok;
     }
 
+    // ---- il corpo scelto dal giocatore (G15c) -----------------------------------
+    //
+    // Uomo o donna lo sceglie il giocatore al primo accesso, una volta sola. A
+    // e' una sonda nuova, mai entrata in questo mondo (azzerato a ogni giro):
+    // all'ingresso il suo stato porta BodyUnchosen, che B non vede. "Nessuno"
+    // non e' una scelta; dopo "donna" A si vede donna e B la vede donna, e un
+    // secondo cambio e' rifiutato. Uscire e rientrare non lo cambia. Il
+    // riavvio lo prova la persistenza, con sonda0003.
+
+    /// I bit del corpo nello stato di un giocatore, come li vede chi guarda.
+    static string CorpoVisto(Sonda chi, ulong id)
+    {
+        if (chi.Visto(id) is not EntityState e) return "non visto";
+        var bit = new List<string>();
+        if ((e.Flags & PlayerFlags.Female) != 0) bit.Add("donna");
+        if ((e.Flags & PlayerFlags.BodyUnchosen) != 0) bit.Add("da scegliere");
+        return bit.Count == 0 ? "uomo" : string.Join("+", bit);
+    }
+
+    public static bool CorpoScelto(string tokenA, string tokenB, string host, int port)
+    {
+        Console.WriteLine("--- corpo scelto: uomo o donna una volta sola, visto da tutti, ricordato");
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+        const uint IdComando = 251;
+
+        ulong idA;
+        using (var a = new Sonda(tokenA, host, port))
+        using (var b = new Sonda(tokenB, host, port))
+        {
+            if (!a.AttendiPronta() || !b.AttendiPronta())
+            { Console.WriteLine("  FALLITA: le sonde non sono entrate in gioco"); return false; }
+            idA = a.Id;
+
+            bool Aspetta(Func<bool> cosa, double secondi) =>
+                a.Attendi(() => { b.Attendi(() => true, 0.01); return cosa(); }, secondi);
+
+            b.Admin($"tp {(a.X + 2f).ToString(Inv)} {a.Z.ToString(Inv)}");
+            if (!Aspetta(() => b.Visto(a.Id) != null && a.Visto(a.Id) != null, 8))
+            { Console.WriteLine("  FALLITA: B non vede A"); return false; }
+
+            void Controlla(string quando, string perA, string perB)
+            {
+                bool giusto = Aspetta(() => CorpoVisto(a, a.Id) == perA && CorpoVisto(b, a.Id) == perB, 5);
+                Console.WriteLine($"  {quando}: A si vede [{CorpoVisto(a, a.Id)}], B lo vede [{CorpoVisto(b, a.Id)}]");
+                if (!giusto) Male($"{quando}: attesi A [{perA}] e B [{perB}]");
+            }
+            CommandResultMsg Scegli(BodyKind corpo)
+            {
+                a.Comando(IdComando, CommandType.ChooseBody,
+                    MessagePack.MessagePackSerializer.Serialize(new ChooseBodyCommand { Body = corpo }));
+                CommandResultMsg e = null;
+                Aspetta(() => (e = a.Esito(IdComando)) != null, 5);
+                return e;
+            }
+
+            Controlla("al primo ingresso", "da scegliere", "uomo");
+
+            var r = Scegli(BodyKind.Unchosen);
+            if (r == null || r.Success) Male($"'nessuno' non e' una scelta, eppure ({(r == null ? "nessuna risposta" : "accettato")})");
+            r = Scegli(BodyKind.Female);
+            if (r == null || !r.Success) Male($"scegliere donna e' stato rifiutato ({r?.ErrorCode.ToString() ?? "nessuna risposta"})");
+            Controlla("scelto donna", "donna", "donna");
+
+            r = Scegli(BodyKind.Male);
+            if (r == null || r.Success || r.ErrorCode != ErrorCode.NotAllowed)
+                Male($"un secondo cambio doveva essere rifiutato ({(r == null ? "nessuna risposta" : r.Success ? "accettato" : r.ErrorCode.ToString())})");
+            Controlla("chiesto uomo dopo", "donna", "donna");
+        }
+
+        // Il giocatore viene messo da parte all'uscita: si lascia il tempo.
+        Thread.Sleep(2500);
+        using (var a = new Sonda(tokenA, host, port))
+        {
+            if (!a.AttendiPronta()) { Console.WriteLine("  FALLITA: A non e' rientrata"); return false; }
+            bool giusto = a.Attendi(() => CorpoVisto(a, a.Id) == "donna", 5);
+            Console.WriteLine($"  al rientro: A si vede [{CorpoVisto(a, a.Id)}]");
+            if (!giusto) Male("al rientro la scelta non c'e' piu'");
+        }
+
+        if (ok) Console.WriteLine("  OK: il corpo si sceglie una volta, lo vedono tutti e resta");
+        return ok;
+    }
+
     // ---- stati visti dagli altri (A14r4d) ---------------------------------------
     //
     // Chi guarda deve vedere se un giocatore e stordito, rallentato, immobile,
@@ -8690,6 +8774,15 @@ static class Regole
         s.Attendi(() => s.Indossati != null && s.Indossati.Worn.Count(w => w.Type != ItemType.None) == 2, 5);
         string indossati = IndossatiInRiga(s);
 
+        // Il corpo (G15c): donna, fissato col comando admin perche' questa
+        // sonda puo' avere gia' scelto in un passaggio di prima.
+        var corpo = s.ChiediAdmin("corpo donna", "corpo: ");
+        if (corpo != "Female" || !s.Attendi(() => CorpoVisto(s, s.Id) == "donna", 5))
+        {
+            Console.WriteLine($"  FALLITA in preparazione: il corpo non si fissa ({corpo ?? "nessuna risposta"}, si vede [{CorpoVisto(s, s.Id)}])");
+            return false;
+        }
+
         File.WriteAllLines(Lasciato, righe.Append(registro).Append(rituali.ToString(Inv))
                                           .Append(AbilitaEsempioPulita).Append(indossati));
 
@@ -8782,6 +8875,12 @@ static class Regole
         { Console.WriteLine("  FALLITA: l'armatura indossata non e' tornata uguale"); ok = false; }
         if (doppi)
         { Console.WriteLine("  FALLITA: un pezzo indossato e' anche nello zaino"); ok = false; }
+
+        // Il corpo scelto (G15c): lasciato donna.
+        s.Attendi(() => CorpoVisto(s, s.Id) == "donna", 5);
+        Console.WriteLine($"  {quando}: corpo [{CorpoVisto(s, s.Id)}] (era [donna])");
+        if (CorpoVisto(s, s.Id) != "donna")
+        { Console.WriteLine("  FALLITA: il corpo scelto non e' tornato uguale"); ok = false; }
 
         // Il Custode non si salva: rinasce addormentato al centro del
         // santuario (B3). Dopo un riavvio deve esserci lo stesso.
