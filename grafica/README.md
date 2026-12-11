@@ -60,6 +60,10 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   (due materiali, si tinge solo la tunica), fa seguire alla gonna anche le cosce, toglie i calzoni coperti
   e alleggerisce corpo, scarpe e capelli col Decimate fino al conto voluto.
   `blender -b <contadino.blend> --python giocatore.py -- <uscita> giocatore_m 15000`. Lo usa `GiocatoreBuilder.cs`.
+- `strutture.py` — le strutture di legno (G7a): palizzata, banco e baule con tronchi tondi (corteccia
+  `bark_brown_02`), assi smussate (`wood_planks_grey`), ferro e corda. Un FBX per struttura, un oggetto per
+  materiale (`corteccia`, `legno`, `ferro`, `corda`), UV in metri. `blender -b --python strutture.py -- <uscita>`,
+  uscita `asset-esterni/unity/ProvaStile/Generati/Strutture`; li legge `StruttureBuilder.cs`.
 - `catalogo_vestiti.py`, `render_veloce.py`, `render_modello.py`, `conta.py` — foto e conteggi per controllare.
 - `polyhaven-scarica.sh`, `stoffe-scarica.sh` — cosa è stato scaricato e da dove (rifarli scarica di nuovo).
 
@@ -86,4 +90,6 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
 - Le foto (`_diff_2k.png`) di cespugli e felci hanno l'alfa pieno: il ritaglio sta in `_alpha_2k.png`.
   Unity, vedendo l'alfa tutto pieno, lo butta. `ErbaBuilder.ConAlfa` fa una foto nuova con i due insieme.
   L'erba (`grass_medium`) invece ha l'alfa già nella foto.
+- Un pezzo fatto faccia per faccia (il coperchio bombato del baule) va cucito (`remove_doubles`) prima di
+  ricalcolare le normali: se no ogni faccia è un'isola, il verso viene a caso e in Unity mezzo coperchio sparisce.
 - Questo PC ha una MX350 da 2 GB: scene troppo pesanti fanno cadere Unity (D3D11 "device removed").
