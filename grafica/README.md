@@ -42,6 +42,12 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   dell'avambraccio guardando la posa.
 - `genera_albero.py` — un albero Sapling a risoluzione da gioco (70-105 mila triangoli, foglie ritagliate).
   `blender -b --python genera_albero.py -- <preset> <seme> <uscita> <nome> <foglie>`.
+- `lod_albero.py` — dal `.blend` di un albero Sapling fa tre livelli di dettaglio (tronco decimato e
+  potato, una foglia su 3 e su 8 ingrandite) in un FBX con `tronco_0`, `foglie_0`, ... dritto per Unity.
+  `blender -b --python lod_albero.py -- <albero.blend> <uscita.fbx>`. Lo usa `NodiBuilder.cs` (G14a): le
+  uscite stanno accanto agli alberi, `asset-esterni/unity/ProvaStile/Alberi/<nome>_lod.fbx`.
+- `lod_modello.py` — livelli di dettaglio col Decimate per un modello solido di Poly Haven che non li ha
+  (il ceppo `tree_stump_01`, 41 mila triangoli). `blender -b --python lod_modello.py -- <entrata.fbx> <uscita.fbx> 6000,2000,700`.
 - `catalogo_vestiti.py`, `render_veloce.py`, `render_modello.py`, `conta.py` — foto e conteggi per controllare.
 - `polyhaven-scarica.sh`, `stoffe-scarica.sh` — cosa è stato scaricato e da dove (rifarli scarica di nuovo).
 
@@ -54,4 +60,7 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   portano le braccia dietro la schiena. La mappa umanoide di MPFB va scritta a mano (`MappaMixamo`).
 - Texture con lo stesso nome in cartelle diverse: Unity le confonde. Ogni personaggio ha i suoi file col
   suo nome davanti.
+- Le betulle di Sapling sono fatte di migliaia di rametti staccati: il Decimate non le alleggerisce.
+  `lod_albero.py` toglie i rametti più corti finché si sta sotto il conto.
+- L'acero1 da solo in un prato sembra un cespuglio storto (chioma fino a terra da un lato): nel gioco non c'è.
 - Questo PC ha una MX350 da 2 GB: scene troppo pesanti fanno cadere Unity (D3D11 "device removed").
