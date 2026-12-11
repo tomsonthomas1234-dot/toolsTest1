@@ -18,20 +18,26 @@
 # Uso: blender -b --python strutture.py -- <cartella di uscita>
 # es.  ... -- C:\precursori\asset-esterni\unity\ProvaStile\Generati\Strutture
 import bpy, bmesh, sys, os, math, random
-from mathutils import Vector, Matrix
+from mathutils import Vector, Matrix, noise
 
 uscita = sys.argv[sys.argv.index("--") + 1]
 os.makedirs(uscita, exist_ok=True)
 
-# Metri coperti da una ripetizione della texture.
-TEX = {"corteccia": 1.0, "legno": 1.0, "ferro": 0.5, "corda": 0.25}
+# Metri coperti da una ripetizione della texture. pietra, terra, fuliggine,
+# brace, foglia e cavolo sono di G7b (fornace e orto).
+TEX = {"corteccia": 1.0, "legno": 1.0, "ferro": 0.5, "corda": 0.25,
+       "pietra": 1.4, "terra": 1.5, "fuliggine": 1.0, "brace": 1.0, "foglia": 1.0, "cavolo": 0.5}
 
 
 class Pezzi:
-    """Un bmesh per materiale; alla fine diventano oggetti col nome del materiale."""
+    """Un bmesh per materiale; alla fine diventano oggetti col nome del materiale.
+    I materiali in 'fissi' tengono le normali come le ha messe chi li ha fatti
+    (foglie verso l'alto, camera della fornace verso dentro): il ricalcolo le
+    girerebbe a caso, perche' sono superfici aperte."""
 
-    def __init__(self):
+    def __init__(self, fissi=()):
         self.bm = {}
+        self.fissi = set(fissi)
 
     def di(self, mat):
         if mat not in self.bm:
@@ -46,7 +52,8 @@ class Pezzi:
             # i pezzi fatti faccia per faccia (il coperchio) vanno cuciti, se no
             # ogni faccia e' un'isola e il verso delle normali viene a caso
             bmesh.ops.remove_doubles(b, verts=b.verts, dist=1e-5)
-            bmesh.ops.recalc_face_normals(b, faces=b.faces)
+            if mat not in self.fissi:
+                bmesh.ops.recalc_face_normals(b, faces=b.faces)
             me = bpy.data.meshes.new(nome + "_" + mat)
             b.to_mesh(me)
             b.free()
@@ -333,7 +340,296 @@ def baule():
     esporta("baule", pz)
 
 
+def sasso(pz, mat, centro, misura, rnd, sudd=2, bozze=0.18):
+    """Un sasso tondo e bitorzoluto (icosfera deformata), con le UV proiettate
+    in metri sul piano piu' vicino a ogni faccia."""
+    T = TEX[mat]
+    t = bmesh.new()
+    uv = t.loops.layers.uv.new("UVMap")
+    bmesh.ops.create_icosphere(t, subdivisions=sudd, radius=0.5)
+    sf = Vector((rnd.random() * 9, rnd.random() * 9, rnd.random() * 9))
+    for v in t.verts:
+        d = v.co.normalized()
+        v.co = d * 0.5 * (1 + bozze * noise.noise(d * 1.7 + sf))
+        v.co = Vector((v.co.x * misura[0], v.co.y * misura[1], v.co.z * misura[2]))
+    giro = Matrix.Rotation(rnd.uniform(0, 2 * math.pi), 4, "Z")
+    bmesh.ops.transform(t, matrix=Matrix.Translation(Vector(centro)) @ giro, verts=t.verts)
+    t.normal_update()
+    du, dv = rnd.random(), rnd.random()
+    for f in t.faces:
+        f.smooth = True
+        n = f.normal
+        asse = max(range(3), key=lambda k: abs(n[k]))
+        ku, kv = [k for k in range(3) if k != asse]
+        for lp in f.loops:
+            lp[uv].uv = (lp.vert.co[ku] / T + du, lp.vert.co[kv] / T + dv)
+    me = bpy.data.meshes.new("tmp")
+    t.to_mesh(me)
+    t.free()
+    pz.di(mat).from_mesh(me)
+    bpy.data.meshes.remove(me)
+
+
+# ------------------------------------------------------------------ fornace
+def fornace():
+    """Fornace di pietra a cupola (G7b): pietre a secco col camino in cima, la
+    bocca davanti (-Y) con la camera annerita dentro e la brace accesa sul
+    fondo, due ciocchi che escono dalla bocca, sassi grossi attorno alla base
+    e una catasta di legna di fianco. Larga 1,3 m, alta 1,3 col camino."""
+    pz = Pezzi(fissi={"fuliggine", "brace"})
+    rnd = random.Random(53)
+    N = 18                                  # lati: 20 gradi l'uno
+    # profilo (altezza, raggio) dal suolo alla bocca del camino
+    profilo = [(0.0, 0.64), (0.12, 0.65), (0.3, 0.63), (0.5, 0.57), (0.66, 0.48), (0.8, 0.37),
+               (0.9, 0.27), (0.97, 0.21), (1.15, 0.19), (1.3, 0.2)]
+    BOCCA_K = 3                             # la bocca va dal suolo al quarto anello (0,5 m)
+    BOCCA_I = (0, 1)                        # due spicchi davanti: 40 gradi, 0,43 m
+    DENTRO = 0.6                            # la camera dentro, in parte del raggio
+    T = TEX["pietra"]
+    ang = [-math.pi / 2 + (i - 1) * 2 * math.pi / N for i in range(N)]
+
+    def bozza(a, z, r):
+        # pietre a secco: il muro esce e rientra un poco, come pietre messe a mano
+        p = Vector((math.cos(a), math.sin(a), z * 1.3)) * 3.2
+        return r * (1 + 0.05 * noise.noise(p) + 0.025 * noise.noise(p * 2.7))
+
+    b = pz.di("pietra")
+    uv = b.loops.layers.uv.active
+    fuori, dentro = [], []
+    for k, (z, r) in enumerate(profilo):
+        fuori.append([b.verts.new((math.cos(a) * bozza(a, z, r), math.sin(a) * bozza(a, z, r), z)) for a in ang])
+        if k <= BOCCA_K:
+            dentro.append([b.verts.new((math.cos(a) * r * DENTRO, math.sin(a) * r * DENTRO, z))
+                           if i in (0, 1, 2) else None for i, a in enumerate(ang)])
+    lun = [0.0]
+    for k in range(len(profilo) - 1):
+        (z0, r0), (z1, r1) = profilo[k], profilo[k + 1]
+        lun.append(lun[-1] + math.hypot(z1 - z0, r1 - r0))
+
+    def quad(vs, uvs):
+        f = b.faces.new(vs)
+        f.smooth = True
+        for lp, c in zip(f.loops, uvs):
+            lp[uv].uv = c
+        return f
+
+    # il muro, senza gli spicchi della bocca
+    for k in range(len(profilo) - 1):
+        r_med = (profilo[k][1] + profilo[k + 1][1]) / 2
+        for i in range(N):
+            if k < BOCCA_K and i in BOCCA_I:
+                continue
+            j = (i + 1) % N
+            u0 = 2 * math.pi * r_med * i / N / T
+            u1 = 2 * math.pi * r_med * (i + 1) / N / T
+            quad((fuori[k][i], fuori[k][j], fuori[k + 1][j], fuori[k + 1][i]),
+                 ((u0, lun[k] / T), (u1, lun[k] / T), (u1, lun[k + 1] / T), (u0, lun[k + 1] / T)))
+    # gli stipiti e l'architrave della bocca: lo spessore del muro
+    for i in (0, 2):
+        for k in range(BOCCA_K):
+            vs = (fuori[k][i], fuori[k + 1][i], dentro[k + 1][i], dentro[k][i])
+            quad(vs if i == 0 else tuple(reversed(vs)),
+                 tuple((p.co.y / T, p.co.z / T) for p in (vs if i == 0 else tuple(reversed(vs)))))
+    for i in BOCCA_I:
+        vs = (fuori[BOCCA_K][i], dentro[BOCCA_K][i], dentro[BOCCA_K][i + 1], fuori[BOCCA_K][i + 1])
+        quad(vs, tuple((p.co.x / T, p.co.y / T) for p in vs))
+    # l'orlo del camino: dal fuori a un dentro piu' stretto, che scende un poco
+    zc, rc = profilo[-1]
+    orlo = [b.verts.new((math.cos(a) * rc * 0.62, math.sin(a) * rc * 0.62, zc - 0.03)) for a in ang]
+    for i in range(N):
+        j = (i + 1) % N
+        quad((fuori[-1][i], fuori[-1][j], orlo[j], orlo[i]),
+             tuple((p.co.x / T, p.co.y / T) for p in (fuori[-1][i], fuori[-1][j], orlo[j], orlo[i])))
+
+    # la camera dentro e la gola del camino, annerite: si vedono dalla bocca e
+    # da sopra. Normali verso l'interno (materiale a due facce in Unity).
+    bf = pz.di("fuliggine")
+    uvf = bf.loops.layers.uv.active
+    camera = [(0.0, 0.64 * DENTRO), (0.3, 0.63 * DENTRO), (0.5, 0.57 * DENTRO), (0.62, 0.3), (0.7, 0.14),
+              (zc - 0.03, rc * 0.62)]
+    giri = [[bf.verts.new((math.cos(a) * r, math.sin(a) * r, z)) for a in ang] for z, r in camera]
+    for k in range(len(camera) - 1):
+        for i in range(N):
+            if k < 2 and i in BOCCA_I:
+                continue
+            j = (i + 1) % N
+            f = bf.faces.new((giri[k][i], giri[k + 1][i], giri[k + 1][j], giri[k][j]))
+            f.smooth = True
+            f.normal_update()
+            centro = f.calc_center_median()
+            if f.normal.dot(Vector((centro.x, centro.y, 0))) > 0:
+                f.normal_flip()
+            for lp in f.loops:
+                lp[uvf].uv = (lp.vert.co.x, lp.vert.co.z)
+    # la brace sul fondo, un disco che brilla, e qualche tizzone
+    bb = pz.di("brace")
+    uvb = bb.loops.layers.uv.active
+    rb = 0.64 * DENTRO * 0.97
+    cen = bb.verts.new((0, 0, 0.03))
+    bordo = [bb.verts.new((math.cos(a) * rb, math.sin(a) * rb, 0.01)) for a in ang]
+    for i in range(N):
+        f = bb.faces.new((cen, bordo[i], bordo[(i + 1) % N]))
+        f.normal_update()
+        if f.normal.z < 0:
+            f.normal_flip()
+        for lp in f.loops:
+            lp[uvb].uv = (lp.vert.co.x, lp.vert.co.y)
+    for k in range(5):
+        a, d = rnd.uniform(0, 2 * math.pi), rnd.uniform(0, 0.22)
+        sasso(pz, "brace", (math.cos(a) * d, math.sin(a) * d + 0.03, 0.04), (0.09, 0.07, 0.05), rnd, sudd=1)
+    # due ciocchi che bruciano: dentro la camera, la coda fuori dalla bocca
+    for dx, a in ((-0.06, 0.12), (0.07, -0.18)):
+        tronco(pz, "corteccia", (dx + math.sin(a) * 0.3, -0.05, 0.07), (dx - math.sin(a) * 0.55, -0.84, 0.12),
+               0.045, 0.04, lati=7, anelli=2, chiudi0=False, chiudi1=True, rnd=rnd, storto=0.01)
+
+    # sassi grossi attorno alla base: la fornace sta piantata in terra
+    for i in range(N):
+        if i in (0, 1, 2) or rnd.random() < 0.35:
+            continue
+        a = ang[i] + rnd.uniform(-0.1, 0.1)
+        r = 0.66 + rnd.uniform(-0.02, 0.04)
+        s = rnd.uniform(0.17, 0.26)
+        sasso(pz, "pietra", (math.cos(a) * r, math.sin(a) * r, s * 0.25), (s, s * 0.9, s * 0.65), rnd)
+    # due pietre piatte sopra la bocca, l'architrave che si vede
+    for dx in (-0.12, 0.13):
+        sasso(pz, "pietra", (dx, -0.585, 0.54), (0.24, 0.14, 0.1), rnd, bozze=0.1)
+
+    # una catasta di legna sul fianco destro (+X)
+    for fila, n in ((0, 3), (1, 2)):
+        for c in range(n):
+            y = -0.14 + c * 0.13 + fila * 0.065
+            z = 0.06 + fila * 0.11
+            tronco(pz, "corteccia", (0.7, y, z), (1.05, y + rnd.uniform(-0.02, 0.02), z + 0.005),
+                   0.055, lati=8, anelli=1, chiudi0=True, rnd=rnd)
+    esporta("fornace", pz)
+
+
+# ------------------------------------------------------------------ orto
+ORTO_X, ORTO_Y = 2.0, 1.2        # fuori tutto, coi tronchetti del bordo
+FILARI = 3                       # tre porche lungo il lato lungo
+PIANTE = 6                       # piante per porca
+
+
+def terra_dell_orto(pz, rnd):
+    """La terra lavorata dentro il bordo: tre porche rialzate lungo X con i
+    solchi in mezzo, un poco irregolari."""
+    b = pz.di("terra")
+    uv = b.loops.layers.uv.active
+    T = TEX["terra"]
+    lx, ly = ORTO_X - 0.2, ORTO_Y - 0.2
+    nx, ny = 28, 18
+    righe = []
+    for j in range(ny + 1):
+        y = -ly / 2 + ly * j / ny
+        riga = []
+        for i in range(nx + 1):
+            x = -lx / 2 + lx * i / nx
+            onda = 0.5 + 0.5 * math.cos((y / ly + 0.5) * FILARI * 2 * math.pi - math.pi)
+            z = 0.05 + 0.065 * onda ** 0.8 + 0.012 * noise.noise(Vector((x * 3, y * 3, 0.7)))
+            # verso il bordo la terra scende sotto i tronchetti
+            bordo = min(x + lx / 2, lx / 2 - x, y + ly / 2, ly / 2 - y)
+            if bordo < 0.06:
+                z = min(z, 0.03 + bordo)
+            riga.append(b.verts.new((x, y, z)))
+        righe.append(riga)
+    for j in range(ny):
+        for i in range(nx):
+            f = b.faces.new((righe[j][i], righe[j][i + 1], righe[j + 1][i + 1], righe[j + 1][i]))
+            f.smooth = True
+            for lp in f.loops:
+                lp[uv].uv = (lp.vert.co.x / T + 0.2, lp.vert.co.y / T + 0.4)
+
+
+def bordo_dell_orto(pz, rnd):
+    """Quattro tronchetti coricati, i lunghi che sporgono agli angoli, e
+    quattro paletti piantati agli angoli che li tengono."""
+    r = 0.07
+    hx, hy = ORTO_X / 2 - r, ORTO_Y / 2 - r
+    for s in (-1, 1):
+        tronco(pz, "corteccia", (-ORTO_X / 2 + 0.01, s * hy, r * 0.8), (ORTO_X / 2 - 0.01, s * hy + rnd.uniform(-0.01, 0.01), r * 0.8),
+               r, r * 0.9, lati=9, anelli=4, chiudi0=True, rnd=rnd, storto=0.015)
+        tronco(pz, "corteccia", (s * hx, -hy + r, r * 0.75), (s * hx + rnd.uniform(-0.01, 0.01), hy - r, r * 0.75),
+               r * 0.9, r * 0.85, lati=9, anelli=3, chiudi0=True, rnd=rnd, storto=0.01)
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            x, y = sx * (hx - 0.13), sy * (hy + r + 0.03)
+            tronco(pz, "corteccia", (x, y, -0.1), (x, y, 0.24), 0.03, lati=7, anelli=1, punta=0.0, chiudi1=True,
+                   rnd=rnd)
+
+
+def foglia(pz, mat, base, angolo, lun, larg, alza, piega, rnd):
+    """Una foglia: rombo piegato lungo la nervatura (4 triangoli), alzata di
+    'alza' radianti sull'orizzontale e che ricade di 'piega' verso la punta.
+    Normali verso l'alto (materiale a due facce in Unity)."""
+    b = pz.di(mat)
+    uv = b.loops.layers.uv.active
+    base = Vector(base)
+    d = Vector((math.cos(angolo), math.sin(angolo), 0))
+    lat = Vector((-d.y, d.x, 0))
+
+    def lungo(t):
+        a = alza - piega * t * t
+        return base + (d * math.cos(a) + Vector((0, 0, math.sin(a)))) * lun * t
+
+    v_base = b.verts.new(base)
+    v_mid = b.verts.new(lungo(0.45) + Vector((0, 0, -0.008)))
+    v_sx = b.verts.new(lungo(0.4) + lat * larg / 2 + Vector((0, 0, 0.012)))
+    v_dx = b.verts.new(lungo(0.4) - lat * larg / 2 + Vector((0, 0, 0.012)))
+    v_punta = b.verts.new(lungo(1.0))
+    for vs, c in (((v_base, v_dx, v_mid), ((0.5, 0), (1, 0.4), (0.5, 0.45))),
+                  ((v_base, v_mid, v_sx), ((0.5, 0), (0.5, 0.45), (0, 0.4))),
+                  ((v_mid, v_dx, v_punta), ((0.5, 0.45), (1, 0.4), (0.5, 1))),
+                  ((v_mid, v_punta, v_sx), ((0.5, 0.45), (0.5, 1), (0, 0.4)))):
+        f = b.faces.new(vs)
+        f.smooth = True
+        f.normal_update()
+        if f.normal.z < 0:
+            f.normal_flip()
+        for lp, cc in zip(f.loops, c):
+            lp[uv].uv = cc
+
+
+def piante_dell_orto(pz, rnd, stato):
+    """Le piante sulle porche: 'cresce' = germogli di quattro foglioline,
+    'pronto' = cavoli fatti (testa tonda chiara e foglie larghe attorno)."""
+    lx, ly = ORTO_X - 0.2, ORTO_Y - 0.2
+    for fila in range(FILARI):
+        y = -ly / 2 + ly * (fila + 0.5) / FILARI
+        for p in range(PIANTE):
+            x = -lx / 2 + lx * (p + 0.5) / PIANTE + rnd.uniform(-0.03, 0.03)
+            yy = y + rnd.uniform(-0.025, 0.025)
+            z = 0.1
+            giro = rnd.uniform(0, 2 * math.pi)
+            if stato == "cresce":
+                s = rnd.uniform(0.8, 1.15)
+                for k in range(4):
+                    foglia(pz, "foglia", (x, yy, z), giro + k * math.pi / 2 + rnd.uniform(-0.3, 0.3),
+                           0.11 * s, 0.06 * s, rnd.uniform(0.7, 1.0), rnd.uniform(0.6, 0.9), rnd)
+            else:
+                s = rnd.uniform(0.85, 1.1)
+                sasso(pz, "cavolo", (x, yy, z + 0.07 * s), (0.2 * s, 0.2 * s, 0.16 * s), rnd, bozze=0.12)
+                for k in range(7):
+                    foglia(pz, "foglia", (x, yy, z + 0.02), giro + k * 2 * math.pi / 7 + rnd.uniform(-0.2, 0.2),
+                           0.2 * s, 0.24 * s, rnd.uniform(0.6, 0.85), rnd.uniform(0.9, 1.2), rnd)
+
+
+def orto():
+    """L'orto (G7b) nei tre stati del gioco: vuoto (terra lavorata a riposo),
+    cresce (germogli), pronto (cavoli fatti). Tre FBX con lo stesso bordo e la
+    stessa terra; EntityView accende quello giusto."""
+    for stato in ("vuoto", "cresce", "pronto"):
+        pz = Pezzi(fissi={"foglia"})
+        rnd = random.Random(71)          # stesso seme: bordo e terra uguali nei tre
+        bordo_dell_orto(pz, rnd)
+        terra_dell_orto(pz, rnd)
+        if stato != "vuoto":
+            piante_dell_orto(pz, random.Random(89), stato)
+        esporta("orto_" + stato, pz)
+
+
 palizzata()
 banco()
 baule()
+fornace()
+orto()
 print("STRUTTURE fatte in", uscita)
