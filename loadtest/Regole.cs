@@ -12241,6 +12241,10 @@ static class Regole
                 bool donna = (copie[0].Flags & PlayerFlags.Female) != 0;
                 Console.WriteLine($"  corpo del sosia di A (donna): {(donna ? "donna" : "uomo")}");
                 if (!donna) Male("il sosia di una donna deve avere il bit Female");
+                // G15d: sopra la copia la vita del padrone (Extra1), come sopra di lui.
+                int vitaCopia = copie[0].Extra1, vitaA = (int)MathF.Round(Vita(a));
+                Console.WriteLine($"  vita sul sosia di A: {vitaCopia} (A ne ha {vitaA})");
+                if (vitaCopia != vitaA) Male("il sosia deve portare la vita di chi l'ha fatto");
             }
             Tp(a, PX - 6f, PZ);
             float vitaPrima = Vita(a);
