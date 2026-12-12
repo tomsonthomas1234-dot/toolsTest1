@@ -75,6 +75,9 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   cintura sopra; l'osso ha quattro lamine sul petto. Texture 1K in `<nome>_textures`, uscita `<nome>_armature.fbx`
   (scheletro più un oggetto per tipo, `<nome>.armatura_Body_<tipo>`).
   `blender -b <giocatore_m.blend> --python armature.py -- <uscita> giocatore_m`. Lo legge `GiocatoreBuilder.cs`.
+  Fa anche testa e gambe (G16b): cappuccio, camaglio col coppo e cappuccio d'osso; stivali dalle scarpe e,
+  sull'uomo, gambali sopra le fasce. Escono come `<nome>.armatura_Head_<tipo>` e `_Legs_<tipo>`. L'uscita va
+  data col percorso intero (con `.` le texture finiscono altrove e il giro si ferma).
 - `catalogo_vestiti.py`, `render_veloce.py`, `render_modello.py`, `conta.py` — foto e conteggi per controllare.
 - `polyhaven-scarica.sh`, `stoffe-scarica.sh` — cosa è stato scaricato e da dove (rifarli scarica di nuovo).
 
@@ -114,4 +117,12 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   sulla maglia di ferro diventavano due segni: la superficie si spiana e la donna non prende la normal map della
   camicia. `ritingi` fonde la normal map che trova col nome del file: rilanciando senza cancellare quella del giro
   prima, le stoffe si sommano (`armature.py` le cancella).
+- Un cappuccio fatto dalla pelle della testa spinta in fuori lungo le normali viene coi buchi in Unity: le
+  orecchie hanno facce davanti e dietro, e spinte si rovesciano (Blender disegna anche il retro, Unity no:
+  per vederlo come Unity, nei render di controllo `use_backface_culling = True` sui materiali). Spianare
+  molto non aiuta: il tubo aperto collassa. `armature.py` fa una sfera intorno alla testa e la restringe
+  raggio per raggio sulla pelle (i raggi partono da sotto la nuca, sennò la mascella nasconde il collo).
+- Di un lembo aperto (il cappuccio accanto al viso) dal lato opposto si vede il rovescio: senza una fodera
+  (`fodera` in `armature.py`) sembra un buco.
+- Una mesh fatta in bmesh nasce a faccette: `f.smooth = True`, sennò in Unity si vedono gli spigoli.
 - Questo PC ha una MX350 da 2 GB: scene troppo pesanti fanno cadere Unity (D3D11 "device removed").
