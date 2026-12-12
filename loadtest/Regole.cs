@@ -12170,6 +12170,7 @@ static class Regole
         string Dove(List<EntityState> l) => l.Count == 0 ? "nessuno" : string.Join(" ", l.Select(e => $"({e.X:F1}, {e.Z:F1}) {e.Extra0}s r{e.Extra1}"));
         bool BVedeA() => b.Vede(a.Id);
         ulong idLupo = 0;
+        string corpoPrima = null;
 
         try
         {
@@ -12217,6 +12218,9 @@ static class Regole
             Tp(b, PX + 40f, PZ);
             Tp(a, PX, PZ);
             Piena(a);
+            // Il sosia ha il corpo di chi lo fa (G15c2b): A per la prova e donna.
+            Pausa(0.15); corpoPrima = a.ChiediAdmin("corpo", "corpo: ");
+            Pausa(0.15); a.ChiediAdmin("corpo donna", "corpo: ");
             var lupiPrima = a.IdVisti(EntityType.Wolf);   // il nuovo e quello mai visto (P6)
             a.Admin("spawn wolf");
             EntityState lupo = null;
@@ -12232,6 +12236,12 @@ static class Regole
             var copie = Visti(EntityType.Decoy);
             Console.WriteLine($"  sosia visti da A: {Dove(copie)} (atteso a ({PX}, {PZ}))");
             if (copie.Count != 1 || Dist(copie[0].X, copie[0].Z, PX, PZ) > 0.6f) Male("il sosia deve nascere ai piedi di A");
+            else
+            {
+                bool donna = (copie[0].Flags & PlayerFlags.Female) != 0;
+                Console.WriteLine($"  corpo del sosia di A (donna): {(donna ? "donna" : "uomo")}");
+                if (!donna) Male("il sosia di una donna deve avere il bit Female");
+            }
             Tp(a, PX - 6f, PZ);
             float vitaPrima = Vita(a);
             Pausa(2.5);
@@ -12248,6 +12258,12 @@ static class Regole
         finally
         {
             if (idLupo != 0) a.Admin($"remove {idLupo}");
+            if (corpoPrima != null)
+            {
+                // "corpo: Female" e simili: si rimette com'era prima della prova
+                string era = corpoPrima.Contains("Female") ? "donna" : corpoPrima.Contains("Male") ? "uomo" : "nessuno";
+                Pausa(0.15); a.ChiediAdmin("corpo " + era, "corpo: ");
+            }
             a.ChiediAdmin("segnoprova si", "segno di prova: ");
             foreach (var s in new[] { a, b }) { s.Admin("setfaction 1"); s.Admin("effetto azzera"); s.Admin("abilita azzera"); s.Admin("clearinv"); s.Admin("sethp 1000"); }
             Pausa(0.5);
