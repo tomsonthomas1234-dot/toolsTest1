@@ -40,6 +40,12 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   pesi, si muovono con lui); `metallo` scrive la mappa per la maglia di ferro lucida.
 - `armi.py` — spada e scudo tondo. In Unity `ProvaStile.Arma` li aggancia alle ossa della mano e
   dell'avambraccio guardando la posa.
+- `armi_gioco.py` — le armi del gioco (G16c1): spada di pietra e di ferro, lancia di legno e di ferro,
+  bastone, arco e scudo tondo, un FBX per arma con un oggetto per materiale (`acciaio`, `ferro`, `cuoio`,
+  `legno`, `corteccia`, `corda`, `pietra`). Origine nella presa, punta verso +Z, filo (pancia dell'arco,
+  faccia dello scudo) verso +X; i vuoti `punta` e `fronte` portano la convenzione fino a Unity.
+  `blender -b --python armi_gioco.py -- C:\precursori\asset-esterni\unity\ProvaStile\Generati\Armi`.
+  Le legge `ArmiBuilder.cs` (da `GiocatoreBuilder`), che le appende alle ossa della mano di ogni corpo.
 - `genera_albero.py` — un albero Sapling a risoluzione da gioco (70-105 mila triangoli, foglie ritagliate).
   `blender -b --python genera_albero.py -- <preset> <seme> <uscita> <nome> <foglie>`.
 - `lod_albero.py` — dal `.blend` di un albero Sapling fa tre livelli di dettaglio (tronco decimato e
@@ -126,3 +132,7 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   (`fodera` in `armature.py`) sembra un buco.
 - Una mesh fatta in bmesh nasce a faccette: `f.smooth = True`, sennò in Unity si vedono gli spigoli.
 - Questo PC ha una MX350 da 2 GB: scene troppo pesanti fanno cadere Unity (D3D11 "device removed").
+- Fuori dal gioco (script delle foto) la pelle di un corpo si rifà una sola volta per fotogramma: campionando
+  una seconda posa sullo stesso personaggio, le armi (oggetti rigidi) la seguono e il corpo no. Per ogni posa
+  servono personaggi nuovi (`ArmiScreenshot.Mossi`). Le clip di Mixamo si chiamano tutte "mixamo.com": la posa
+  si cerca per stato del controller (Idle, Run, Attack), non per nome della clip.
