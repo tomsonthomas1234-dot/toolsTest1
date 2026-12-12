@@ -70,6 +70,11 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   (`corteccia`, `legno`, `ferro`, `corda`, `pietra`, `terra`, `fuliggine`, `brace`, `foglia`, `cavolo`), UV in
   metri. `blender -b --python strutture.py -- <uscita>`, uscita
   `asset-esterni/unity/ProvaStile/Generati/Strutture`; li legge `StruttureBuilder.cs`.
+- `armature.py` — le armature del busto (G16a): giubba di cuoio, cotta di ferro e corazza d'osso fatte dalla
+  tunica del giocatore (dalla camicia per la donna) tagliata, spianata e spinta in fuori, con gli stessi pesi e una
+  cintura sopra; l'osso ha quattro lamine sul petto. Texture 1K in `<nome>_textures`, uscita `<nome>_armature.fbx`
+  (scheletro più un oggetto per tipo, `<nome>.armatura_Body_<tipo>`).
+  `blender -b <giocatore_m.blend> --python armature.py -- <uscita> giocatore_m`. Lo legge `GiocatoreBuilder.cs`.
 - `catalogo_vestiti.py`, `render_veloce.py`, `render_modello.py`, `conta.py` — foto e conteggi per controllare.
 - `polyhaven-scarica.sh`, `stoffe-scarica.sh` — cosa è stato scaricato e da dove (rifarli scarica di nuovo).
 
@@ -104,4 +109,9 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   Blender: per un sasso tondo serve `subdivisions=2`.
 - Le superfici aperte (foglie, la camera dentro la fornace) non vanno ripassate col ricalcolo delle normali:
   le gira a caso. In `strutture.py` stanno in `Pezzi(fissi=...)` e le normali le mette chi le fa.
+- Un'armatura copiata dalla tunica e tagliata faccia per faccia ha il bordo delle maniche a scalini: `armature.py`
+  liscia i vertici del bordo verso i vicini. Le pieghe fini della camicia della donna (le cuciture sul seno)
+  sulla maglia di ferro diventavano due segni: la superficie si spiana e la donna non prende la normal map della
+  camicia. `ritingi` fonde la normal map che trova col nome del file: rilanciando senza cancellare quella del giro
+  prima, le stoffe si sommano (`armature.py` le cancella).
 - Questo PC ha una MX350 da 2 GB: scene troppo pesanti fanno cadere Unity (D3D11 "device removed").
