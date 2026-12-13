@@ -2358,7 +2358,9 @@ static class Regole
         a.Admin("clearinv");
         Pausa(0.5);
 
-        int? Visto(Sonda chi) => chi.Visto(a.Id) is EntityState e ? e.Extra3 : null;
+        // Solo l'armatura: nel byte alto c'e' l'arma in mano (G16c2), che qui
+        // non conta e ha la sua prova.
+        int? Visto(Sonda chi) => chi.Visto(a.Id) is EntityState e ? PlayerWeaponLook.SoloArmatura(e.Extra3) : null;
         static string Leggi(int? look) => look is not int l ? "non visto" : l == 0 ? "niente" :
             string.Join(" ", new[] { EquipSlot.Head, EquipSlot.Body, EquipSlot.Legs }
                 .Select(s => $"{s}={PlayerArmorLook.KindOf(l, s)}:{PlayerArmorLook.GradeOf(l, s)}"));
@@ -2411,6 +2413,94 @@ static class Regole
         Pausa(0.3);
 
         if (ok) Console.WriteLine("  OK: chi guarda vede tipo e grado di ogni pezzo indossato, e il cambio quando si toglie");
+        return ok;
+    }
+
+    // ---- arma vista dagli altri (G16c2) -----------------------------------------
+    //
+    // L'arma e lo scudo in mano li vedono tutti: nel byte alto di Extra3 del
+    // giocatore (PlayerWeaponLook in shared), dalla dotazione e dalla postura,
+    // con la regola dello scudo (A14d). A cambia postura; B, nemico accanto a
+    // lui, deve leggere ogni volta arma e scudo giusti, e A lo stesso nel
+    // proprio stato. L'armatura (i bit sotto) non deve muoversi.
+    public static bool ArmaVistaDagliAltri(string tokenA, string tokenB, string host, int port)
+    {
+        Console.WriteLine("--- arma vista dagli altri: arma e scudo in mano arrivano a chi guarda");
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+
+        using var a = new Sonda(tokenA, host, port);
+        using var b = new Sonda(tokenB, host, port);
+        if (!a.AttendiPronta() || !b.AttendiPronta())
+        { Console.WriteLine("  FALLITA: le sonde non sono entrate in gioco"); return false; }
+
+        bool Aspetta(Func<bool> cosa, double secondi) =>
+            a.Attendi(() => { b.Attendi(() => true, 0.01); return cosa(); }, secondi);
+        void Pausa(double secondi) => Aspetta(() => false, secondi);
+
+        const float PX = -150f, PZ = 266f;   // accanto al punto dell'armatura vista, non sopra
+        a.Admin("setfaction 1");
+        b.Admin("setfaction 2");
+        a.Admin($"tp {PX.ToString(Inv)} {PZ.ToString(Inv)}");
+        b.Admin($"tp {(PX + 3f).ToString(Inv)} {PZ.ToString(Inv)}");
+        if (!Aspetta(() => Dist(a.X, a.Z, PX, PZ) < 1f && Dist(b.X, b.Z, PX + 3f, PZ) < 1f, 8))
+        { Console.WriteLine("  FALLITA: le sonde non sono arrivate al punto"); return false; }
+
+        // Da zero: niente in mano, niente addosso, poi lo scudo nello zaino
+        // (senza, il server non lo lascia mettere nella dotazione).
+        a.Admin("clearinv");
+        a.Dotazione(ItemType.None, ItemType.None, SideItemType.None);
+        a.Posizione(0);
+        Pausa(0.5);
+        a.Admin("give Shield 1");
+        if (!Aspetta(() => a.Quanti(ItemType.Shield) >= 1, 8)) { Male("lo scudo non e' arrivato"); return false; }
+
+        int? Visto(Sonda chi) => chi.Visto(a.Id) is EntityState e ? e.Extra3 : null;
+        static string Leggi(int? look) => look is not int l ? "non visto"
+            : $"{PlayerWeaponLook.WeaponOf(l)}+{PlayerWeaponLook.SideOf(l)}" +
+              (PlayerWeaponLook.SoloArmatura(l) != 0 ? $" armatura {PlayerWeaponLook.SoloArmatura(l):X}" : "");
+        void Controlla(string quando, ItemType arma, SideItemType lato)
+        {
+            int atteso = PlayerWeaponLook.Pack(arma, lato);
+            bool giusto = Aspetta(() => Visto(b) == atteso && Visto(a) == atteso, 5);
+            Console.WriteLine($"  {quando}: B vede [{Leggi(Visto(b))}], A si vede [{Leggi(Visto(a))}]");
+            if (!giusto) Male($"{quando}: atteso [{Leggi(atteso)}]");
+        }
+        Controlla("a mani vuote", ItemType.None, SideItemType.None);
+
+        // Un comando per volta con una pausa: il server ne scarta oltre il
+        // tetto al secondo (MaxCommandsPerSecond, vedi bastone e scudo).
+        void Postura(byte p) { Pausa(0.15); a.Posizione(p); }
+
+        Pausa(0.15);
+        a.Dotazione(ItemType.IronSword, ItemType.Bow, SideItemType.Shield);
+        Postura(0);
+        Controlla("spada senza scudo (postura 0)", ItemType.IronSword, SideItemType.None);
+        Postura(1);
+        Controlla("spada e scudo (postura 1)", ItemType.IronSword, SideItemType.Shield);
+        Postura(2);
+        Controlla("arco (postura 2)", ItemType.Bow, SideItemType.None);
+        Postura(3);
+        Controlla("arco e mano libera: lo scudo non va con l'arco (postura 3)", ItemType.Bow, SideItemType.None);
+        Postura(4);
+        Controlla("solo scudo (postura 4)", ItemType.None, SideItemType.Shield);
+
+        Pausa(0.15);
+        a.Dotazione(ItemType.Staff, ItemType.IronSpear, SideItemType.Shield);
+        Postura(1);
+        Controlla("bastone e scudo", ItemType.Staff, SideItemType.Shield);
+        Postura(3);
+        Controlla("lancia di ferro: lo scudo non va con la lancia", ItemType.IronSpear, SideItemType.None);
+
+        // Si lascia l'account pulito per chi viene dopo.
+        Pausa(0.15);
+        a.Dotazione(ItemType.None, ItemType.None, SideItemType.None);
+        Postura(0);
+        Controlla("di nuovo a mani vuote", ItemType.None, SideItemType.None);
+        a.Admin("clearinv");
+        Pausa(0.3);
+
+        if (ok) Console.WriteLine("  OK: chi guarda vede l'arma e lo scudo in mano, e il cambio a ogni postura");
         return ok;
     }
 
