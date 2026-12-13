@@ -2685,6 +2685,116 @@ static class Regole
         return ok;
     }
 
+    // ---- la fazione scelta dal giocatore (A7b) ----------------------------------
+    //
+    // La fazione la sceglie il giocatore al primo accesso, una volta sola (scelta
+    // libera, Tommaso 13 dicembre). A e' una sonda nuova, mai entrata in questo
+    // mondo: entra con la fazione data a turno e FactionUnchosen nel suo stato,
+    // che B non vede. 0 e 5 non sono fazioni; scegliendone una diversa da quella
+    // a turno A passa a quella e viene portata al suo punto di partenza, dove B
+    // la vede con la fazione nuova. Un secondo cambio e' rifiutato, e uscire e
+    // rientrare non cambia niente. Il riavvio lo prova la persistenza (sonda0003,
+    // che non sceglie mai e deve restare "da scegliere").
+
+    /// I punti di partenza delle fazioni, gli stessi di WorldMap.FactionSpawns
+    /// del server.
+    static readonly (float X, float Z)[] PartenzaFazione =
+        { default, (-400f, -400f), (400f, -400f), (-400f, 400f), (400f, 400f) };
+
+    /// La fazione di un giocatore come la vede chi guarda, col segno "da
+    /// scegliere" se c'e'.
+    static string FazioneVista(Sonda chi, ulong id)
+    {
+        if (chi.Visto(id) is not EntityState e) return "non visto";
+        var f = (e.Flags >> 8) & 0xFFu;
+        return (e.Flags & PlayerFlags.FactionUnchosen) != 0 ? $"{f} da scegliere" : $"{f}";
+    }
+
+    public static bool FazioneScelta(string tokenA, string tokenB, string host, int port)
+    {
+        Console.WriteLine("--- fazione scelta: una volta sola al primo accesso, all'isola giusta, ricordata");
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+        const uint IdComando = 252;
+        int scelta;
+
+        using (var a = new Sonda(tokenA, host, port))
+        using (var b = new Sonda(tokenB, host, port))
+        {
+            if (!a.AttendiPronta() || !b.AttendiPronta())
+            { Console.WriteLine("  FALLITA: le sonde non sono entrate in gioco"); return false; }
+
+            bool Aspetta(Func<bool> cosa, double secondi) =>
+                a.Attendi(() => { b.Attendi(() => true, 0.01); return cosa(); }, secondi);
+
+            b.Admin($"tp {(a.X + 2f).ToString(Inv)} {a.Z.ToString(Inv)}");
+            if (!Aspetta(() => b.Visto(a.Id) != null && a.Visto(a.Id) != null, 8))
+            { Console.WriteLine("  FALLITA: B non vede A"); return false; }
+
+            var aTurno = (int)((a.Visto(a.Id)!.Flags >> 8) & 0xFFu);
+            scelta = aTurno == 3 ? 2 : 3;   // una diversa da quella a turno
+
+            void Controlla(string quando, string perA, string perB)
+            {
+                bool giusto = Aspetta(() => FazioneVista(a, a.Id) == perA && FazioneVista(b, a.Id) == perB, 5);
+                Console.WriteLine($"  {quando}: A si vede [{FazioneVista(a, a.Id)}], B lo vede [{FazioneVista(b, a.Id)}]");
+                if (!giusto) Male($"{quando}: attesi A [{perA}] e B [{perB}]");
+            }
+            CommandResultMsg Scegli(int fazione)
+            {
+                a.Comando(IdComando, CommandType.ChooseFaction,
+                    MessagePack.MessagePackSerializer.Serialize(new ChooseFactionCommand { Faction = (byte)fazione }));
+                CommandResultMsg e = null;
+                Aspetta(() => (e = a.Esito(IdComando)) != null, 5);
+                return e;
+            }
+            string Esito(CommandResultMsg r) =>
+                r == null ? "nessuna risposta" : r.Success ? "accettato" : r.ErrorCode.ToString();
+
+            Controlla("al primo ingresso", $"{aTurno} da scegliere", $"{aTurno}");
+
+            foreach (var sbagliata in new[] { 0, 5 })
+            {
+                var r0 = Scegli(sbagliata);
+                if (r0 == null || r0.Success || r0.ErrorCode != ErrorCode.InvalidCommand)
+                    Male($"la fazione {sbagliata} non esiste, eppure ({Esito(r0)})");
+            }
+            Controlla("dopo 0 e 5", $"{aTurno} da scegliere", $"{aTurno}");
+
+            var r = Scegli(scelta);
+            if (r == null || !r.Success) Male($"scegliere la fazione {scelta} e' stato rifiutato ({Esito(r)})");
+            var p = PartenzaFazione[scelta];
+            bool arrivata = Aspetta(() => Dist(a.X, a.Z, p.X, p.Z) < 12f, 5);
+            Console.WriteLine($"  scelta la {scelta}: A sta a ({a.X:F0}, {a.Z:F0}), la partenza e' a ({p.X:F0}, {p.Z:F0})");
+            if (!arrivata) Male($"dopo la scelta A non e' al punto di partenza della fazione {scelta}");
+
+            // B la raggiunge per vederla di nuovo.
+            b.Admin($"tp {(a.X + 2f).ToString(Inv)} {a.Z.ToString(Inv)}");
+            Controlla($"scelta la {scelta}", $"{scelta}", $"{scelta}");
+
+            int altra = scelta == 3 ? 4 : 1;
+            r = Scegli(altra);
+            if (r == null || r.Success || r.ErrorCode != ErrorCode.NotAllowed)
+                Male($"un secondo cambio doveva essere rifiutato ({Esito(r)})");
+            Controlla($"chiesta la {altra} dopo", $"{scelta}", $"{scelta}");
+        }
+
+        // Il giocatore viene messo da parte all'uscita: si lascia il tempo.
+        Thread.Sleep(2500);
+        using (var a = new Sonda(tokenA, host, port))
+        {
+            if (!a.AttendiPronta()) { Console.WriteLine("  FALLITA: A non e' rientrata"); return false; }
+            var p = PartenzaFazione[scelta];
+            bool giusto = a.Attendi(() => FazioneVista(a, a.Id) == $"{scelta}", 5);
+            Console.WriteLine($"  al rientro: A si vede [{FazioneVista(a, a.Id)}] a ({a.X:F0}, {a.Z:F0})");
+            if (!giusto) Male("al rientro la scelta non c'e' piu'");
+            if (Dist(a.X, a.Z, p.X, p.Z) > 12f) Male("al rientro A non e' piu' sull'isola scelta");
+        }
+
+        if (ok) Console.WriteLine("  OK: la fazione si sceglie una volta, porta all'isola giusta e resta");
+        return ok;
+    }
+
     // ---- stati visti dagli altri (A14r4d) ---------------------------------------
     //
     // Chi guarda deve vedere se un giocatore e stordito, rallentato, immobile,
@@ -9068,6 +9178,13 @@ static class Regole
         Console.WriteLine($"  {quando}: corpo [{CorpoVisto(s, s.Id)}] (era [donna])");
         if (CorpoVisto(s, s.Id) != "donna")
         { Console.WriteLine("  FALLITA: il corpo scelto non e' tornato uguale"); ok = false; }
+
+        // La fazione (A7b): questa sonda non la sceglie mai, quindi deve
+        // restare "da scegliere" anche dopo il riavvio.
+        s.Attendi(() => FazioneVista(s, s.Id).EndsWith("da scegliere"), 5);
+        Console.WriteLine($"  {quando}: fazione [{FazioneVista(s, s.Id)}]");
+        if (!FazioneVista(s, s.Id).EndsWith("da scegliere"))
+        { Console.WriteLine("  FALLITA: la fazione da scegliere non e' tornata uguale"); ok = false; }
 
         // Il Custode non si salva: rinasce addormentato al centro del
         // santuario (B3). Dopo un riavvio deve esserci lo stesso.

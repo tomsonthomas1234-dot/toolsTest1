@@ -168,6 +168,9 @@ if (modoRegole)
         // G15c: sonda0017, account suo e mai entrato, cosi' non ha ancora scelto
         // il corpo (la 16 e' il bersaglio della moderazione).
         ("corpo scelto",            () => Regole.CorpoScelto(TokenSonda(17), tokens[0], host, port)),
+        // A7b: sonda0018, account suo e mai entrato, cosi' non ha ancora scelto
+        // la fazione.
+        ("fazione scelta",          () => Regole.FazioneScelta(TokenSonda(18), tokens[0], host, port)),
         ("mangiare cura",           () => Regole.MangiareCura(tokens[1], host, port)),
         ("bauli",                   () => Regole.Bauli(tokens[1], host, port)),
         ("agricoltura",             () => Regole.Agricoltura(tokens[1], host, port)),
