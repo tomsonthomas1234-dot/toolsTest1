@@ -2504,6 +2504,103 @@ static class Regole
         return ok;
     }
 
+    // ---- Doni di Torak visti dagli altri (GB2b2) ---------------------------------
+    //
+    // Se l'arma o lo scudo in mano sono Doni di Torak lo vedono tutti: nei bit
+    // PlayerFlags.GiftWeapon e GiftShield dello stato del giocatore, con le
+    // regole del server (GradoArma per l'arma, EPietraviva per lo scudo). A ha
+    // la Lama dell'Ultima Alba (unico 1, una spada di ferro di grado Torak) e
+    // uno scudo normale, poi anche Pietraviva (unico 5); B, nemico accanto,
+    // deve leggere i bit giusti a ogni postura, e A lo stesso nel proprio
+    // stato. Il byte dell'arma (PlayerWeaponLook) non deve cambiare per i Doni.
+    public static bool DoniVistiDagliAltri(string tokenA, string tokenB, string host, int port)
+    {
+        Console.WriteLine("--- doni visti dagli altri: arma Dono e Pietraviva in mano arrivano a chi guarda");
+        bool ok = true;
+        void Male(string m) { Console.WriteLine("  FALLITA: " + m); ok = false; }
+
+        using var a = new Sonda(tokenA, host, port);
+        using var b = new Sonda(tokenB, host, port);
+        if (!a.AttendiPronta() || !b.AttendiPronta())
+        { Console.WriteLine("  FALLITA: le sonde non sono entrate in gioco"); return false; }
+
+        bool Aspetta(Func<bool> cosa, double secondi) =>
+            a.Attendi(() => { b.Attendi(() => true, 0.01); return cosa(); }, secondi);
+        void Pausa(double secondi) => Aspetta(() => false, secondi);
+
+        const float PX = -144f, PZ = 272f;   // accanto all'arma vista, non sopra
+        a.Admin("setfaction 1");
+        b.Admin("setfaction 2");
+        a.Admin($"tp {PX.ToString(Inv)} {PZ.ToString(Inv)}");
+        b.Admin($"tp {(PX + 3f).ToString(Inv)} {PZ.ToString(Inv)}");
+        if (!Aspetta(() => Dist(a.X, a.Z, PX, PZ) < 1f && Dist(b.X, b.Z, PX + 3f, PZ) < 1f, 8))
+        { Console.WriteLine("  FALLITA: le sonde non sono arrivate al punto"); return false; }
+
+        // Da zero: niente in mano, poi uno scudo normale e la Lama.
+        a.Admin("clearinv");
+        a.Dotazione(ItemType.None, ItemType.None, SideItemType.None);
+        a.Posizione(0);
+        Pausa(0.5);
+        a.Admin("give Shield 1");
+        if (!Aspetta(() => a.Quanti(ItemType.Shield) >= 1, 8)) { Male("lo scudo non e' arrivato"); return false; }
+        Pausa(0.15);
+        var lama = a.ChiediAdmin("unico dai 1", "unico: ");
+        if (lama == null || !lama.StartsWith("1 ")) { Male($"la Lama (unico 1) non e' libera o non e' arrivata ('{lama}')"); return false; }
+
+        const uint Doni = PlayerFlags.GiftWeapon | PlayerFlags.GiftShield;
+        (int Look, uint Doni)? Visto(Sonda chi) => chi.Visto(a.Id) is EntityState e ? (e.Extra3, e.Flags & Doni) : null;
+        static string Leggi((int Look, uint Doni)? v)
+        {
+            if (v is not (int l, uint d)) return "non visto";
+            string s = $"{PlayerWeaponLook.WeaponOf(l)}+{PlayerWeaponLook.SideOf(l)}";
+            if ((d & PlayerFlags.GiftWeapon) != 0) s += " arma Dono";
+            if ((d & PlayerFlags.GiftShield) != 0) s += " Pietraviva";
+            return s;
+        }
+        void Controlla(string quando, ItemType arma, SideItemType lato, bool donoArma, bool donoLato)
+        {
+            (int, uint) atteso = (PlayerWeaponLook.Pack(arma, lato),
+                                  (donoArma ? PlayerFlags.GiftWeapon : 0u) | (donoLato ? PlayerFlags.GiftShield : 0u));
+            bool giusto = Aspetta(() => Visto(b) == atteso && Visto(a) == atteso, 5);
+            Console.WriteLine($"  {quando}: B vede [{Leggi(Visto(b))}], A si vede [{Leggi(Visto(a))}]");
+            if (!giusto) Male($"{quando}: atteso [{Leggi(atteso)}]");
+        }
+
+        // Un comando per volta con una pausa (MaxCommandsPerSecond).
+        void Postura(byte p) { Pausa(0.15); a.Posizione(p); }
+
+        Pausa(0.15);
+        a.Dotazione(ItemType.IronSword, ItemType.Bow, SideItemType.Shield);
+        Postura(1);
+        Controlla("Lama e scudo normale (postura 1)", ItemType.IronSword, SideItemType.Shield, true, false);
+        Postura(2);
+        Controlla("arco normale: la Lama nello zaino non conta (postura 2)", ItemType.Bow, SideItemType.None, false, false);
+
+        Pausa(0.15);
+        var pietra = a.ChiediAdmin("unico dai 5", "unico: ");
+        if (pietra == null || !pietra.StartsWith("5 ")) Male($"Pietraviva (unico 5) non e' libera o non e' arrivata ('{pietra}')");
+        else
+        {
+            Postura(1);
+            Controlla("Lama e Pietraviva (postura 1)", ItemType.IronSword, SideItemType.Shield, true, true);
+            Postura(4);
+            Controlla("solo Pietraviva (postura 4)", ItemType.None, SideItemType.Shield, false, true);
+            Postura(0);
+            Controlla("Lama senza scudo (postura 0)", ItemType.IronSword, SideItemType.None, true, false);
+        }
+
+        // Si lascia l'account pulito, e i due Doni liberi, per chi viene dopo.
+        Pausa(0.15);
+        a.Dotazione(ItemType.None, ItemType.None, SideItemType.None);
+        Postura(0);
+        Controlla("di nuovo a mani vuote", ItemType.None, SideItemType.None, false, false);
+        a.Admin("clearinv");
+        Pausa(0.3);
+
+        if (ok) Console.WriteLine("  OK: chi guarda vede se l'arma e lo scudo in mano sono Doni di Torak");
+        return ok;
+    }
+
     // ---- il corpo scelto dal giocatore (G15c) -----------------------------------
     //
     // Uomo o donna lo sceglie il giocatore al primo accesso, una volta sola. A
