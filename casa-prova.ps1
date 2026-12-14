@@ -1,0 +1,143 @@
+# La prova di casa.ps1 e casa-stop.ps1 (compito S2). Invocazione sempre
+# identica:
+#
+#   & C:\precursori\tools\casa-prova.ps1
+#
+# Accende e spegne due volte lo stack di produzione su questo PC, con un file
+# di valori generato qui a caso (mai produzione\.env, quello vero) e in un
+# progetto Docker a parte (precursori-prova-casa), coi suoi volumi: non tocca
+# lo stack vero ne il mondo di sviluppo. Controlla che:
+#   - casa.ps1 si rifiuti senza file di valori e con le prove in corso;
+#   - accenda, risponda, e casa-stop.ps1 spenga tutto;
+#   - il mondo e gli account restino fra le due accensioni.
+# Alla fine butta via i volumi della prova (solo quelli: il nome del progetto
+# e scritto qui sotto, non viene da fuori).
+#
+# Usa le stesse porte del server vero (27015, 5080): se e acceso il server di
+# run.ps1 o delle prove, casa.ps1 si rifiuta e la prova fallisce subito.
+
+$ErrorActionPreference = "Continue"
+$root = "C:\precursori"
+$prod = "$root\tools\produzione"
+$progetto = "precursori-prova-casa"
+$envFile  = Join-Path $env:TEMP "precursori-prova-casa.env"
+$esito = 0
+
+function Hex([int]$byte) {
+    $b = New-Object byte[] $byte
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+    ($b | ForEach-Object { $_.ToString("x2") }) -join ""
+}
+
+# casa.ps1 e casa-stop.ps1 in un PowerShell a parte, come li lancerebbe
+# Tommaso: cosi il loro "exit" non chiude questa prova.
+function Lancia([string]$script) {
+    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\tools\$script" 2>&1
+    $codice = $LASTEXITCODE
+    $out | ForEach-Object { "    | $_" } | Write-Host
+    return $codice
+}
+
+function Compose {
+    & docker compose -p $progetto -f "$prod\docker-compose.yml" --env-file $envFile @args
+}
+
+function Accesi { @(& docker ps -q --filter "label=com.docker.compose.project=$progetto" 2>$null) }
+
+function Controlla([bool]$ok, [string]$cosa) {
+    if ($ok) { Write-Output "  OK: $cosa" } else { Write-Output "  FALLITA: $cosa"; $script:esito = 1 }
+}
+
+function Fine {
+    Write-Output ""
+    Write-Output "--- butto via lo stack di prova (solo '$progetto')"
+    if (Test-Path $envFile) { Compose down -v --remove-orphans 2>&1 | Out-Null }
+    Remove-Item $envFile -Force -ErrorAction SilentlyContinue
+    Remove-Item Env:\PRECURSORI_CASA_ENV, Env:\PRECURSORI_CASA_PROGETTO -ErrorAction SilentlyContinue
+    if ($script:esito -eq 0) { Write-Output "PROVA DI CASA SUPERATA" } else { Write-Output "PROVA DI CASA FALLITA" }
+    exit $script:esito
+}
+
+$env:PRECURSORI_CASA_PROGETTO = $progetto
+
+# ---- i rifiuti ---------------------------------------------------------------
+Write-Output "=== senza file di valori casa.ps1 si rifiuta"
+$env:PRECURSORI_CASA_ENV = Join-Path $env:TEMP "precursori-prova-casa-che-non-c-e.env"
+$c = Lancia "casa.ps1"
+Controlla ($c -ne 0 -and (Accesi).Count -eq 0) "rifiutato (codice $c), nessun container acceso"
+
+Set-Content -Path $envFile -Encoding ascii -Value @(
+    "POSTGRES_PASSWORD=$(Hex 24)",
+    "MINIO_USER=precursori",
+    "MINIO_PASSWORD=$(Hex 24)",
+    "AUTH_SECRET=$(Hex 32)",
+    "ADMIN=Torak"
+)
+$env:PRECURSORI_CASA_ENV = $envFile
+
+# Un giro interrotto puo aver lasciato la prova accesa.
+Compose down -v --remove-orphans 2>&1 | Out-Null
+
+Write-Output "=== con le prove in corso casa.ps1 si rifiuta"
+$benchLock = "$root\tools\bench.lock"
+if (Test-Path $benchLock) {
+    Write-Output "  saltata: c'e gia un bench.lock (bench.ps1 sta girando?)"
+} else {
+    $io = Get-Process -Id $PID
+    Set-Content -Path $benchLock -Value @($PID, $io.StartTime.ToString("o")) -Encoding ascii
+    $c = Lancia "casa.ps1"
+    Remove-Item $benchLock -Force -ErrorAction SilentlyContinue
+    Controlla ($c -ne 0 -and (Accesi).Count -eq 0) "rifiutato (codice $c), nessun container acceso"
+}
+
+# ---- prima accensione --------------------------------------------------------
+Write-Output "=== prima accensione"
+$c = Lancia "casa.ps1"
+Controlla ($c -eq 0) "casa.ps1 ha acceso (codice $c)"
+if ($c -ne 0) { Fine }
+
+$nome = "provacasa"
+$parola = Hex 12
+$corpo = @{ name = $nome; password = $parola } | ConvertTo-Json
+$registrato = $false
+try {
+    Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:5080/auth/register" -ContentType "application/json" -Body $corpo -TimeoutSec 5 | Out-Null
+    $registrato = $true
+} catch { Write-Output "    registrazione: $($_.Exception.Message)" }
+Controlla $registrato "account '$nome' registrato"
+
+# Il mondo si salva ogni 5 secondi: se ne lasciano passare un paio.
+Start-Sleep -Seconds 12
+
+Write-Output "=== primo spegnimento"
+$c = Lancia "casa-stop.ps1"
+Controlla ($c -eq 0 -and (Accesi).Count -eq 0) "casa-stop.ps1 ha spento tutto (codice $c)"
+$volumi = @(& docker volume ls -q --filter "label=com.docker.compose.project=$progetto" 2>$null)
+Controlla ($volumi.Count -ge 2) "i volumi restano dopo lo spegnimento ($($volumi.Count))"
+
+# ---- seconda accensione --------------------------------------------------------
+Write-Output "=== seconda accensione"
+$da = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+$c = Lancia "casa.ps1"
+Controlla ($c -eq 0) "casa.ps1 ha riacceso (codice $c)"
+if ($c -ne 0) { Fine }
+
+$riga = Compose logs --no-color --since $da gameserver 2>&1 | Select-String "Loaded world snapshot tick=(\d+)" | Select-Object -Last 1
+$tick = if ($riga) { [int]$riga.Matches[0].Groups[1].Value } else { 0 }
+Controlla ($tick -gt 0) "il mondo salvato e stato ricaricato (tick $tick)"
+
+$entrato = $false
+try {
+    $r = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:5080/auth/login" -ContentType "application/json" -Body $corpo -TimeoutSec 5
+    $entrato = [bool]$r
+} catch { Write-Output "    accesso: $($_.Exception.Message)" }
+Controlla $entrato "l'account '$nome' c'e ancora ed entra"
+
+Write-Output "=== secondo spegnimento"
+$c = Lancia "casa-stop.ps1"
+Controlla ($c -eq 0 -and (Accesi).Count -eq 0) "casa-stop.ps1 ha spento tutto (codice $c)"
+
+$c = Lancia "casa-stop.ps1"
+Controlla ($c -eq 0) "spegnere uno stack gia spento non e un errore (codice $c)"
+
+Fine

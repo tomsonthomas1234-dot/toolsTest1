@@ -138,6 +138,52 @@ Ricostruisce solo quello che è cambiato e riavvia i container toccati.
 - **Il segreto (`AUTH_SECRET`)** è lo stesso per web API e game server.
   Cambiarlo fa scadere tutti gli accessi.
 
+## Giocare da casa
+
+Per la partita di prova (fase 1 di `decisioni/server.md`) lo stesso stack gira
+sul PC di casa, con un mondo suo nei volumi Docker del progetto `precursori`,
+separato dal mondo di sviluppo. Mai `run.ps1` per giocare con gli amici: ha le
+password di sviluppo.
+
+Prima volta: preparare `produzione\.env` copiando `.env.esempio` (passo 3 dei
+"Passi di Tommaso"; per password e segreto, in PowerShell,
+`-join ((1..32) | % { '{0:x2}' -f (Get-Random -Max 256) })`).
+
+Accendere:
+
+```
+& C:\precursori\tools\casa.ps1
+```
+
+Si rifiuta se manca `.env`, se Docker è spento, se sta girando il server di
+`run.ps1` o le prove (`regole.ps1`, `bench.ps1`, `regole-docker.ps1`): usano
+le stesse porte. Aspetta che game server e web API rispondano, dice se ha
+ricaricato il mondo salvato, e stampa l'indirizzo pubblico di casa, il nome
+DuckDNS (quando c'è, compito S3) e i due comandi `New-NetFirewallRule` per il
+firewall di Windows, **senza lanciarli**: vanno lanciati una volta sola, a
+mano, in un PowerShell da amministratore.
+
+Spegnere:
+
+```
+& C:\precursori\tools\casa-stop.ps1
+```
+
+Ferma i container e lascia i volumi: alla prossima accensione il mondo e gli
+account sono quelli di prima. **Mai `docker compose down -v`**: cancella il
+mondo. Il server non salva allo spegnimento (compito S4): si perdono al massimo
+gli ultimi secondi.
+
+Da sapere:
+
+- Acceso con `casa.ps1`, lo stack riparte da solo se riparte Docker (anche
+  dopo un riavvio del PC), finché non lo si spegne con `casa-stop.ps1`. Mentre
+  è acceso, `run.ps1` e le prove non trovano libera la porta 27015: prima di
+  tornare a sviluppare, spegnerlo.
+- La prova di questi due script è `& C:\precursori\tools\casa-prova.ps1`:
+  accende e spegne due volte un progetto a parte (`precursori-prova-casa`) con
+  valori generati a caso, mai il `.env` vero, e alla fine lo butta via.
+
 ## Provarlo su questo PC
 
 ```
