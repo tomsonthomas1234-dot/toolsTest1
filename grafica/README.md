@@ -98,6 +98,14 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   `blender -b --python suini.py -- C:\precursori\asset-esterni\unity\ProvaStile\Generati\Animali [cartella foto] --tipo=cinghiale`
   (oppure `--tipo=domestico`, `--tipo=maiale`); escono `cinghiale.fbx`, `cinghiale_domestico.fbx`, `maiale.fbx`.
   Li legge `AnimaliBuilder.cs` (prefab Boar, DomesticBoar, Pig).
+- `cervo.py` — il cervo nobile (G17b3): lo stesso metodo (tubi fusi, pelo cotto 1K con normal map, stesse 33 ossa
+  coi nomi del lupo e stesse clip), misure da cervo scritte a mano (il metarig del cavallo letto solo per controllo):
+  zampe lunghe, collo e testa come tubi a parte, specchio chiaro sulla groppa. Le corna sono un oggetto rigido sulla
+  testa in due livelli (`corna_LOD0`, `corna_LOD1`), rami a sezioni tonde con la UV lungo il ramo e una texture
+  piccola fatta dallo script (`cervo_corna.png`, 64x256: scanalature, punte d'avorio). La discesa della morte si
+  misura da sola (il corpo appoggiato a terra all'ultimo fotogramma).
+  `blender -b --python cervo.py -- C:\precursori\asset-esterni\unity\ProvaStile\Generati\Animali [cartella foto]`;
+  esce `cervo.fbx`, lo legge `AnimaliBuilder.cs` (prefab Deer).
 - `catalogo_vestiti.py`, `render_veloce.py`, `render_modello.py`, `conta.py` — foto e conteggi per controllare.
 - `polyhaven-scarica.sh`, `stoffe-scarica.sh` — cosa è stato scaricato e da dove (rifarli scarica di nuovo).
 
@@ -156,5 +164,9 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   mantello quasi nero sembrano neve: sul cinghiale vanno tenuti scuri e radi.
 - Fuori dal gioco (script delle foto) la pelle di un corpo si rifà una sola volta per fotogramma: campionando
   una seconda posa sullo stesso personaggio, le armi (oggetti rigidi) la seguono e il corpo no. Per ogni posa
-  servono personaggi nuovi (`ArmiScreenshot.Mossi`). Le clip di Mixamo si chiamano tutte "mixamo.com": la posa
+  servono personaggi nuovi (`ArmiScreenshot.Mossi`).
+- Un'immagine a 8 bit riempita a mano (`img.pixels`, le corna del cervo) va scritta coi colori sRGB come si
+  pensano: passandoli da `lineare()`, come si fa per i colori dei vertici da cuocere, escono quasi neri.
+- Su un animale sul fianco (la morte) il "di lato" del corpo (asse Z) e' il giu' del mondo: la testa si porta a
+  terra girando il collo su Z, non su X. Se scende troppo solleva il corpo (la discesa si misura sul punto piu' basso). Le clip di Mixamo si chiamano tutte "mixamo.com": la posa
   si cerca per stato del controller (Idle, Run, Attack), non per nome della clip.
