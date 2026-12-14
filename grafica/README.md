@@ -84,6 +84,12 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   Fa anche testa e gambe (G16b): cappuccio, camaglio col coppo e cappuccio d'osso; stivali dalle scarpe e,
   sull'uomo, gambali sopra le fasce. Escono come `<nome>.armatura_Head_<tipo>` e `_Legs_<tipo>`. L'uscita va
   data col percorso intero (con `.` le texture finiscono altrove e il giro si ferma).
+- `lupo.py` — il lupo (G17a): scheletro dal metarig Rigify del lupo (33 ossa), corpo a tubi fusi col Remesh,
+  pelo cotto in texture 1K con normal map, ciuffi a carte, collare a parte, clip Idle, Walk, Run, Attack, Death.
+  `blender -b --python lupo.py -- C:\precursori\asset-esterni\unity\ProvaStile\Generati\Animali [cartella foto]`.
+  Con `--cane` fa il cane (G17b1, `cane.fbx`): stesso scheletro e stesse clip, tutto scalato a 0,8, orecchie
+  cadenti, coda alzata, pelo corto fulvo e bianco, niente ciuffi. Li legge `AnimaliBuilder.cs` (prefab Wolf,
+  TameWolf, FriendlyWolf e Dog); foto e controlli in `AnimaliScreenshot.cs`.
 - `catalogo_vestiti.py`, `render_veloce.py`, `render_modello.py`, `conta.py` — foto e conteggi per controllare.
 - `polyhaven-scarica.sh`, `stoffe-scarica.sh` — cosa è stato scaricato e da dove (rifarli scarica di nuovo).
 
@@ -132,6 +138,11 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   (`fodera` in `armature.py`) sembra un buco.
 - Una mesh fatta in bmesh nasce a faccette: `f.smooth = True`, sennò in Unity si vedono gli spigoli.
 - Questo PC ha una MX350 da 2 GB: scene troppo pesanti fanno cadere Unity (D3D11 "device removed").
+- Negli animali fatti a tubi un pezzo che parte dentro il corpo deve uscirne davvero: le prime orecchie cadenti
+  del cane, messe lungo il fianco della testa, finivano sotto la pelle e il Remesh le cancellava. Si controlla
+  la sezione del tronco a quella quota (superellisse, esponente 2,4) e si mette il pezzo fuori di un paio di cm.
+- Riscrivendo i prefab dei lupi (`AnimaliBuilder.Batch`) i loro controller escono con gli ID rimescolati e
+  materiali e prefab con le fini riga cambiate: se il lupo non è cambiato, quei file non si committano.
 - Fuori dal gioco (script delle foto) la pelle di un corpo si rifà una sola volta per fotogramma: campionando
   una seconda posa sullo stesso personaggio, le armi (oggetti rigidi) la seguono e il corpo no. Per ogni posa
   servono personaggi nuovi (`ArmiScreenshot.Mossi`). Le clip di Mixamo si chiamano tutte "mixamo.com": la posa
