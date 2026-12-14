@@ -28,20 +28,36 @@
 # Assi come il lupo vecchio: muso verso -Y, zampe a terra a z = 0, esportato
 # con -Z avanti e Y in alto (in Unity il muso guarda +Z).
 #
-# Uso: blender -b --python lupo.py -- <cartella di uscita> [cartella delle foto]
+# Uso: blender -b --python lupo.py -- <cartella di uscita> [cartella delle foto] [--cane]
 # es.  ... -- C:\precursori\asset-esterni\unity\ProvaStile\Generati\Animali C:\precursori\tools\logs\screenshot
 # Esce lupo.fbx con lupo_pelo.png, lupo_pelo_normal.png, lupo_ciuffi.png e
 # lupo.blend accanto; con la cartella delle foto anche i render di controllo
 # g17a-blender-*.png.
+#
+# Il cane (backlog G17b1): con --cane lo stesso script fa il cane, che nel
+# gioco nasce da un lupo amico e segue il padrone. Stesso scheletro e stesse
+# clip del lupo, ma: piu' piccolo (tutto per SCALA, al garrese circa 0,6 m),
+# orecchie cadenti a lembo invece che dritte, coda alzata a falce, collo
+# senza criniera, muso un po' piu' largo, pelo corto fulvo con petto, calze,
+# lista sul muso e punta della coda bianchi; niente ciuffi a carte (era la
+# nota di Tommaso sul lupo: sembrano macchie) e niente brizzolato. Il collare
+# c'e' sempre: il cane ha sempre un padrone. Esce cane.fbx con cane_pelo.png,
+# cane_pelo_normal.png e cane.blend; foto di controllo g17b1-blender-*.png.
+# Il lupo esce identico a prima: ogni differenza passa da CANE.
 import bpy, bmesh, sys, os, math, random, addon_utils
 from mathutils import Vector, Matrix, Quaternion
 from mathutils.bvhtree import BVHTree
 
 args = sys.argv[sys.argv.index("--") + 1:]
+CANE = "--cane" in args
+args = [a for a in args if not a.startswith("--")]
 uscita = os.path.abspath(args[0])
 foto = os.path.abspath(args[1]) if len(args) > 1 else None
 os.makedirs(uscita, exist_ok=True)
 random.seed(17)
+NOME = "cane" if CANE else "lupo"
+SCALA = 0.80 if CANE else 1.0   # tutto il modello, applicata prima dei pesi
+FOTO = "g17b1" if CANE else "g17a"
 
 FPS = 30
 VOXEL = 0.008          # grana della fusione: abbastanza fine per orecchie e dita
@@ -111,10 +127,17 @@ osso("Testa", *M["spine.011"], "Collo2")
 osso("Mascella", (0, -0.585, 0.815), (0, -0.80, 0.785), "Testa")
 # la coda del metarig e' dritta all'indietro; un lupo fermo la tiene bassa
 CODA = [Vector(v) for v in ((0, 0.43, 0.79), (0, 0.55, 0.735), (0, 0.65, 0.63), (0, 0.72, 0.50), (0, 0.76, 0.36))]
+if CANE:
+    # il cane la porta alzata, a falce sopra la groppa
+    CODA = [Vector(v) for v in ((0, 0.43, 0.79), (0, 0.53, 0.84), (0, 0.61, 0.91), (0, 0.65, 0.99), (0, 0.64, 1.06))]
 for i in range(4):
     osso("Coda%d" % (i + 1), CODA[i], CODA[i + 1], "Bacino" if i == 0 else "Coda%d" % i)
 for s, l in ((1, "L"), (-1, "R")):
-    osso("Orecchio_" + l, (0.064 * s, -0.552, 0.950), (0.090 * s, -0.562, 1.040), "Testa")
+    if CANE:
+        # orecchio cadente: dall'attacco in alto sulla testa giu' lungo la guancia
+        osso("Orecchio_" + l, (0.080 * s, -0.545, 0.955), (0.126 * s, -0.564, 0.825), "Testa")
+    else:
+        osso("Orecchio_" + l, (0.064 * s, -0.552, 0.950), (0.090 * s, -0.562, 1.040), "Testa")
     osso("Scapola_" + l, *M["shoulder." + l], "Petto")
     osso("Omero_" + l, *M["front_thigh." + l], "Scapola_" + l)
     osso("Avambraccio_" + l, *M["front_shin." + l], "Omero_" + l)
@@ -202,6 +225,17 @@ TRONCO = [
     (-0.835, 0.825, 0.025, 0.028),
     (-0.852, 0.826, 0.012, 0.014),
 ]
+if CANE:
+    # tronco un po' piu' snello, collo senza la criniera, muso piu' largo e pieno
+    def _cane(y, z, w, h):
+        if -0.47 < y < -0.30:
+            return (y, z, w * 0.86, h * 0.88)
+        if y < -0.655:   # dopo gli occhi, che restano dove sono
+            return (y, z, w * 1.30, h * 1.12)
+        if y > -0.30:
+            return (y, z, w * 0.92, h)
+        return (y, z, w, h)
+    TRONCO = [_cane(*sez) for sez in TRONCO]
 
 
 def profilo(y):
@@ -251,16 +285,30 @@ for s in (1, -1):
                                  (0.037, 0.030), (0.028, 0.018)], 3), su=Vector((0, -1, 0)))
     # orecchio: cono schiacciato avanti-dietro, spesso abbastanza per i voxel
     b, c = P["Orecchio_L"][0] * Vector((s, 1, 1)), P["Orecchio_L"][1] * Vector((s, 1, 1))
-    tubo(bm, [(b - (c - b) * 0.25, 0.048, 0.018), (b, 0.046, 0.017), (b.lerp(c, 0.5), 0.030, 0.013),
-              (b.lerp(c, 0.85), 0.011, 0.009), (c, 0.003, 0.004)], su=Vector((0, -1, 0)))
-# coda folta: piu' grossa a meta'
-tubo(bm, sezioni_lungo([Vector((0, 0.40, 0.79))] + CODA[1:], [(0.040, 0.045), (0.050, 0.055), (0.060, 0.064),
-                                                              (0.058, 0.062), (0.024, 0.026)], 3))
+    if CANE:
+        # lembo: esce dal cranio in alto, si piega e scende lungo la guancia fuori
+        # dalla testa; largo avanti-indietro, sottile verso fuori, punta tonda
+        q = lambda x, y, z: Vector((x * s, y, z))
+        tubo(bm, [(q(0.060, -0.545, 0.950), 0.030, 0.013), (q(0.095, -0.546, 0.957), 0.036, 0.013),
+                  (q(0.118, -0.550, 0.930), 0.044, 0.012), (q(0.127, -0.556, 0.885), 0.050, 0.012),
+                  (q(0.129, -0.561, 0.848), 0.042, 0.011), (q(0.125, -0.565, 0.822), 0.020, 0.009)],
+             su=Vector((s, 0, 1)).normalized())
+    else:
+        tubo(bm, [(b - (c - b) * 0.25, 0.048, 0.018), (b, 0.046, 0.017), (b.lerp(c, 0.5), 0.030, 0.013),
+                  (b.lerp(c, 0.85), 0.011, 0.009), (c, 0.003, 0.004)], su=Vector((0, -1, 0)))
+if CANE:
+    # coda a pelo corto: sottile, si assottiglia verso la punta
+    tubo(bm, sezioni_lungo([Vector((0, 0.40, 0.79))] + CODA[1:], [(0.034, 0.036), (0.033, 0.035), (0.029, 0.031),
+                                                                  (0.023, 0.024), (0.011, 0.012)], 3))
+else:
+    # coda folta: piu' grossa a meta'
+    tubo(bm, sezioni_lungo([Vector((0, 0.40, 0.79))] + CODA[1:], [(0.040, 0.045), (0.050, 0.055), (0.060, 0.064),
+                                                                  (0.058, 0.062), (0.024, 0.026)], 3))
 
-pelle = bpy.data.meshes.new("lupo")
+pelle = bpy.data.meshes.new(NOME)
 bm.to_mesh(pelle)
 bm.free()
-corpo = bpy.data.objects.new("lupo_LOD0", pelle)
+corpo = bpy.data.objects.new(NOME + "_LOD0", pelle)
 sc.collection.objects.link(corpo)
 
 m = corpo.modifiers.new("fondi", "REMESH")
@@ -335,6 +383,49 @@ def colore(co, n):
     return c, (zampa, brizzola, smooth01(-0.815, -0.835, y) * (1 - zampa))
 
 
+# Il cane: mantello fulvo con la sella piu' scura, bianco su ventre, petto,
+# calze, lista in mezzo alla fronte e muso; orecchie scure, punta della coda
+# bianca. Niente brizzolato (la seconda zona resta a zero).
+MANTO = lineare((0.55, 0.36, 0.19))
+SELLA = lineare((0.33, 0.21, 0.11))
+BIANCO = lineare((0.86, 0.82, 0.74))
+
+
+def colore_cane(co, n):
+    x, y, z = co
+    ax = abs(x)
+    zc, w, h = profilo(y)
+    rel = (z - zc) / max(h, 0.01)
+    zampa = smooth01(zc - h - 0.01, zc - h - 0.08, z) if -0.45 < y < 0.55 else 0.0
+    c = mescola(BIANCO, MANTO, smooth01(-0.70, -0.35, rel))
+    c = mescola(c, SELLA, 0.65 * smooth01(0.35, 0.85, rel) * smooth01(-0.40, -0.25, y) * smooth01(0.42, 0.30, y))
+    # gola e petto bianchi
+    c = mescola(c, BIANCO, smooth01(-0.10, -0.50, rel) * smooth01(-0.22, -0.36, y) * smooth01(-0.62, -0.55, y))
+    # zampe fulve, calze bianche fino a meta' stinco
+    c = mescola(c, MANTO, zampa * 0.85)
+    c = mescola(c, BIANCO, smooth01(0.15, 0.07, z))
+    if y < -0.50:
+        t = smooth01(-0.50, -0.56, y)
+        ct = mescola(BIANCO, MANTO, smooth01(-0.45, 0.0, rel))
+        # lista bianca in mezzo alla fronte che si allarga sul muso
+        lista = smooth01(0.030, 0.014, ax) * smooth01(-0.55, -0.60, y)
+        muso = smooth01(-0.68, -0.73, y) * smooth01(0.45, 0.0, rel)
+        ct = mescola(ct, BIANCO, max(lista, muso))
+        c = mescola(c, ct, t)
+        c = mescola(c, NERO, smooth01(-0.815, -0.835, y) * smooth01(-0.55, -0.1, rel))
+        c = mescola(c, NERO, 0.6 * smooth01(0.012, 0.0, abs(z - 0.808)) * smooth01(-0.66, -0.70, y))
+        # orecchie cadenti: fuori dalla testa ai lati
+        c = mescola(c, SELLA, smooth01(w * 1.0, w * 1.25, ax) * smooth01(-0.50, -0.53, y) * smooth01(-0.62, -0.59, y))
+    # punta della coda bianca
+    if y > 0.50:
+        c = mescola(c, BIANCO, smooth01(1.00, 1.045, z))
+    return c, (zampa, 0.0, smooth01(-0.815, -0.835, y) * (1 - zampa))
+
+
+if CANE:
+    colore = colore_cane
+
+
 def scrivi_colori(o):
     me = o.data
     col = me.color_attributes.new("colore", "FLOAT_COLOR", "POINT")
@@ -368,8 +459,8 @@ def nodo(nt, tipo, x, y, **val):
     return n
 
 
-img_pelo = bpy.data.images.new("lupo_pelo", TEX, TEX, alpha=False)
-img_norm = bpy.data.images.new("lupo_pelo_normal", TEX, TEX, alpha=False)
+img_pelo = bpy.data.images.new(NOME + "_pelo", TEX, TEX, alpha=False)
+img_norm = bpy.data.images.new(NOME + "_pelo_normal", TEX, TEX, alpha=False)
 img_norm.colorspace_settings.name = "Non-Color"
 
 mat_bake = bpy.data.materials.new("pelo_cottura")
@@ -385,8 +476,10 @@ sep = nt.nodes.new("ShaderNodeSeparateColor"); sep.location = (-700, -200)
 nt.links.new(zn.outputs["Color"], sep.inputs["Color"])
 tc = nt.nodes.new("ShaderNodeTexCoord"); tc.location = (-1300, 0)
 # peli lungo il corpo (y) sul tronco, in verticale (z) sulle zampe
-map_c = nodo(nt, "ShaderNodeMapping", -1100, 150); map_c.inputs["Scale"].default_value = (260, 22, 220)
-map_z = nodo(nt, "ShaderNodeMapping", -1100, -100); map_z.inputs["Scale"].default_value = (260, 260, 22)
+# il cane ha il pelo corto: peli piu' fitti e corti, meno contrasto e meno rilievo
+PELI = 0.24 if CANE else 0.44
+map_c = nodo(nt, "ShaderNodeMapping", -1100, 150); map_c.inputs["Scale"].default_value = (320, 40, 280) if CANE else (260, 22, 220)
+map_z = nodo(nt, "ShaderNodeMapping", -1100, -100); map_z.inputs["Scale"].default_value = (320, 320, 40) if CANE else (260, 260, 22)
 nt.links.new(tc.outputs["Object"], map_c.inputs["Vector"]); nt.links.new(tc.outputs["Object"], map_z.inputs["Vector"])
 mixv = nt.nodes.new("ShaderNodeMix"); mixv.data_type = "VECTOR"; mixv.location = (-850, 50)
 nt.links.new(sep.outputs["Red"], mixv.inputs["Factor"])
@@ -403,7 +496,7 @@ larghe = nodo(nt, "ShaderNodeTexNoise", -650, 350, Scale=9.0, Detail=2.0)
 nt.links.new(tc.outputs["Object"], larghe.inputs["Vector"])
 # colore = vertice * (0.78 + 0.44 * peli) * (0.9 + 0.2 * macchie) + brizzolato chiaro
 f1 = nt.nodes.new("ShaderNodeMath"); f1.operation = "MULTIPLY_ADD"; f1.location = (-400, 0)
-nt.links.new(rum.outputs["Fac"], f1.inputs[0]); f1.inputs[1].default_value = 0.44; f1.inputs[2].default_value = 0.78 - 0.22
+nt.links.new(rum.outputs["Fac"], f1.inputs[0]); f1.inputs[1].default_value = PELI; f1.inputs[2].default_value = 0.78 - PELI / 2
 f2 = nt.nodes.new("ShaderNodeMath"); f2.operation = "MULTIPLY_ADD"; f2.location = (-400, 250)
 nt.links.new(larghe.outputs["Fac"], f2.inputs[0]); f2.inputs[1].default_value = 0.2; f2.inputs[2].default_value = 0.8
 f3 = nt.nodes.new("ShaderNodeMath"); f3.operation = "MULTIPLY"; f3.location = (-200, 100)
@@ -420,7 +513,7 @@ nt.links.new(mul.outputs[2], chiaro.inputs[6]); chiaro.inputs[7].default_value =
 emis = nt.nodes.new("ShaderNodeEmission"); emis.location = (500, 100)
 nt.links.new(chiaro.outputs[2], emis.inputs["Color"])
 # rilievo dei peli per la normal map
-bump = nodo(nt, "ShaderNodeBump", 250, -250, Strength=0.55, Distance=0.004)
+bump = nodo(nt, "ShaderNodeBump", 250, -250, Strength=0.30 if CANE else 0.55, Distance=0.004)
 nt.links.new(rum.outputs["Fac"], bump.inputs["Height"])
 bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled"); bsdf.location = (500, -250)
 nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
@@ -527,80 +620,96 @@ me.materials.append(materiale("collare", lineare((0.34, 0.21, 0.12)), 0.55))
 print("COLLARE raggi mancati:", mancati)
 
 # ------------------------------------------------------------------ ciuffi
-# Una texture di peli col ritaglio, disegnata qui pixel per pixel: ciuffi che
-# partono stretti dal basso e si aprono verso l'alto.
-CW, CH = 128, 256
-pix = [0.0] * (CW * CH * 4)
-for i in range(70):
-    x0 = CW / 2 + random.uniform(-14, 14)
-    x1 = x0 + random.uniform(-38, 38)
-    curva = random.uniform(-18, 18)
-    lung = random.uniform(0.55, 0.98) * CH
-    tono = random.uniform(0.55, 1.15)
-    for j in range(int(lung)):
-        t = j / lung
-        x = x0 + (x1 - x0) * t + curva * t * t
-        larg = 2.2 * (1 - t) + 0.6
-        a = 1.0 if t < 0.85 else (1 - t) / 0.15
-        for dx in range(int(-larg) - 1, int(larg) + 2):
-            px = int(x) + dx
-            if 0 <= px < CW:
-                cov = max(0.0, 1 - abs(px - x) / (larg + 0.5))
-                k = (j * CW + px) * 4
-                pix[k] = max(pix[k], 0.37 * tono * (0.7 + 0.3 * t))
-                pix[k + 1] = max(pix[k + 1], 0.34 * tono * (0.7 + 0.3 * t))
-                pix[k + 2] = max(pix[k + 2], 0.30 * tono * (0.7 + 0.3 * t))
-                pix[k + 3] = max(pix[k + 3], cov * a)
-img_c = bpy.data.images.new("lupo_ciuffi", CW, CH, alpha=True)
-img_c.pixels = pix
-img_c.filepath_raw = os.path.join(uscita, "lupo_ciuffi.png")
-img_c.file_format = "PNG"
-img_c.save()
+# Il cane non li ha: pelo corto, e sul lupo sembravano macchie (nota di Tommaso).
+ciuffi = None
+if not CANE:
+    # Una texture di peli col ritaglio, disegnata qui pixel per pixel: ciuffi che
+    # partono stretti dal basso e si aprono verso l'alto.
+    CW, CH = 128, 256
+    pix = [0.0] * (CW * CH * 4)
+    for i in range(70):
+        x0 = CW / 2 + random.uniform(-14, 14)
+        x1 = x0 + random.uniform(-38, 38)
+        curva = random.uniform(-18, 18)
+        lung = random.uniform(0.55, 0.98) * CH
+        tono = random.uniform(0.55, 1.15)
+        for j in range(int(lung)):
+            t = j / lung
+            x = x0 + (x1 - x0) * t + curva * t * t
+            larg = 2.2 * (1 - t) + 0.6
+            a = 1.0 if t < 0.85 else (1 - t) / 0.15
+            for dx in range(int(-larg) - 1, int(larg) + 2):
+                px = int(x) + dx
+                if 0 <= px < CW:
+                    cov = max(0.0, 1 - abs(px - x) / (larg + 0.5))
+                    k = (j * CW + px) * 4
+                    pix[k] = max(pix[k], 0.37 * tono * (0.7 + 0.3 * t))
+                    pix[k + 1] = max(pix[k + 1], 0.34 * tono * (0.7 + 0.3 * t))
+                    pix[k + 2] = max(pix[k + 2], 0.30 * tono * (0.7 + 0.3 * t))
+                    pix[k + 3] = max(pix[k + 3], cov * a)
+    img_c = bpy.data.images.new("lupo_ciuffi", CW, CH, alpha=True)
+    img_c.pixels = pix
+    img_c.filepath_raw = os.path.join(uscita, "lupo_ciuffi.png")
+    img_c.file_format = "PNG"
+    img_c.save()
 
-# dove vanno: collare di pelo del collo, guance, dorso, coda
-bm = bmesh.new()
-uvl = bm.loops.layers.uv.new("UVMap")
-punti = []
-for vtx in corpo.data.vertices:
-    x, y, z = vtx.co
-    zc, w, h = profilo(y)
-    rel = (z - zc) / h
-    n = vtx.normal
-    p = 0.0
-    if -0.50 < y < -0.33 and rel > -0.7:
-        p = 0.30                                  # criniera del collo
-    elif -0.60 < y < -0.53 and abs(x) > 0.06 and -0.6 < rel < 0.2:
-        p = 0.20                                  # guance
-    elif -0.33 < y < 0.30 and rel > 0.75:
-        p = 0.04                                  # dorso
-    elif False:                                   # coda: basta il volume
-        p = 0.18                                  # coda
-    if abs(y + 0.43) < 0.035:
-        p = 0.0                                   # dove sta il collare dei domestici
-    if p and random.random() < p:
-        punti.append((vtx.co.copy(), n.copy(), y))
-for co, n, y in punti:
-    flusso = Vector((0, 1, -0.35)) if y < 0.5 else (Vector(CODA[-1]) - Vector(CODA[1])).normalized()
-    flusso = (flusso - n * flusso.dot(n)).normalized()
-    su = (flusso * 0.9 + n * 0.35).normalized()
-    lato = su.cross(n).normalized()
-    lung = random.uniform(0.05, 0.08) * (1.2 if y < -0.33 else 1.0)
-    larg = lung * 0.45
-    base = co - n * 0.008
-    vs = [bm.verts.new(base - lato * larg), bm.verts.new(base + lato * larg),
-          bm.verts.new(base + lato * larg + su * lung), bm.verts.new(base - lato * larg + su * lung)]
-    f = bm.faces.new(vs)
-    for loop, uv in zip(f.loops, ((0, 0), (1, 0), (1, 1), (0, 1))):
-        loop[uvl].uv = uv
-me = bpy.data.meshes.new("ciuffi"); bm.to_mesh(me); bm.free()
-ciuffi = bpy.data.objects.new("ciuffi_LOD0", me); sc.collection.objects.link(ciuffi)
-mc = materiale("ciuffi", (1, 1, 1), 0.95)
-tc2 = mc.node_tree.nodes.new("ShaderNodeTexImage"); tc2.image = img_c
-bc = mc.node_tree.nodes.get("Principled BSDF")
-mc.node_tree.links.new(tc2.outputs["Color"], bc.inputs["Base Color"])
-mc.node_tree.links.new(tc2.outputs["Alpha"], bc.inputs["Alpha"])
-me.materials.append(mc)
-print("CIUFFI", len(punti))
+    # dove vanno: collare di pelo del collo, guance, dorso, coda
+    bm = bmesh.new()
+    uvl = bm.loops.layers.uv.new("UVMap")
+    punti = []
+    for vtx in corpo.data.vertices:
+        x, y, z = vtx.co
+        zc, w, h = profilo(y)
+        rel = (z - zc) / h
+        n = vtx.normal
+        p = 0.0
+        if -0.50 < y < -0.33 and rel > -0.7:
+            p = 0.30                                  # criniera del collo
+        elif -0.60 < y < -0.53 and abs(x) > 0.06 and -0.6 < rel < 0.2:
+            p = 0.20                                  # guance
+        elif -0.33 < y < 0.30 and rel > 0.75:
+            p = 0.04                                  # dorso
+        elif False:                                   # coda: basta il volume
+            p = 0.18                                  # coda
+        if abs(y + 0.43) < 0.035:
+            p = 0.0                                   # dove sta il collare dei domestici
+        if p and random.random() < p:
+            punti.append((vtx.co.copy(), n.copy(), y))
+    for co, n, y in punti:
+        flusso = Vector((0, 1, -0.35)) if y < 0.5 else (Vector(CODA[-1]) - Vector(CODA[1])).normalized()
+        flusso = (flusso - n * flusso.dot(n)).normalized()
+        su = (flusso * 0.9 + n * 0.35).normalized()
+        lato = su.cross(n).normalized()
+        lung = random.uniform(0.05, 0.08) * (1.2 if y < -0.33 else 1.0)
+        larg = lung * 0.45
+        base = co - n * 0.008
+        vs = [bm.verts.new(base - lato * larg), bm.verts.new(base + lato * larg),
+              bm.verts.new(base + lato * larg + su * lung), bm.verts.new(base - lato * larg + su * lung)]
+        f = bm.faces.new(vs)
+        for loop, uv in zip(f.loops, ((0, 0), (1, 0), (1, 1), (0, 1))):
+            loop[uvl].uv = uv
+    me = bpy.data.meshes.new("ciuffi"); bm.to_mesh(me); bm.free()
+    ciuffi = bpy.data.objects.new("ciuffi_LOD0", me); sc.collection.objects.link(ciuffi)
+    mc = materiale("ciuffi", (1, 1, 1), 0.95)
+    tc2 = mc.node_tree.nodes.new("ShaderNodeTexImage"); tc2.image = img_c
+    bc = mc.node_tree.nodes.get("Principled BSDF")
+    mc.node_tree.links.new(tc2.outputs["Color"], bc.inputs["Base Color"])
+    mc.node_tree.links.new(tc2.outputs["Alpha"], bc.inputs["Alpha"])
+    me.materials.append(mc)
+    print("CIUFFI", len(punti))
+
+# ------------------------------------------------------------------ scala
+# Il cane e' il lupo rimpicciolito: scheletro e pezzi, tutti con l'origine nel
+# punto zero, scalati e applicati prima dei pesi (nessuno ha ancora un padre).
+# Gli spostamenti del bacino nelle clip si scalano in chiave().
+if SCALA != 1.0:
+    for o in sc.objects:
+        o.select_set(o in (arm, corpo, occhi, collare))
+        if o in (arm, corpo, occhi, collare):
+            o.scale = (SCALA, SCALA, SCALA)
+    vl.objects.active = arm
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    print("SCALA", SCALA, "ossa", [round(v, 3) for v in arm.data.bones["Testa"].head_local])
 
 # ------------------------------------------------------------------ pesi
 attivo(arm)
@@ -610,9 +719,9 @@ bpy.ops.object.parent_set(type="ARMATURE_AUTO")
 vuoti = [v.index for v in corpo.data.vertices if not v.groups or sum(g.weight for g in v.groups) < 1e-3]
 print("PESI automatici, vertici senza osso:", len(vuoti))
 if vuoti:
-    # ripiego: l'osso piu' vicino
+    # ripiego: l'osso piu' vicino (OSSA e' a grandezza di lupo)
     for i in vuoti:
-        co = corpo.data.vertices[i].co
+        co = corpo.data.vertices[i].co / SCALA
         best = min(OSSA, key=lambda b: (co - (b[1] + b[2]) / 2).length)[0]
         corpo.vertex_groups[best].add([i], 1.0, "REPLACE")
 
@@ -637,10 +746,11 @@ def pesi_da_corpo(o, rigido=None):
 
 pesi_da_corpo(occhi, "Testa")
 pesi_da_corpo(collare)
-pesi_da_corpo(ciuffi)
+if ciuffi:
+    pesi_da_corpo(ciuffi)
 
 # LOD1: copia del corpo coi pesi, alleggerita
-lod1 = corpo.copy(); lod1.data = corpo.data.copy(); lod1.name = "lupo_LOD1"
+lod1 = corpo.copy(); lod1.data = corpo.data.copy(); lod1.name = NOME + "_LOD1"
 sc.collection.objects.link(lod1)
 for mm in list(lod1.modifiers):
     if mm.type == "ARMATURE":
@@ -680,7 +790,7 @@ def chiave(posa, f):
         b.keyframe_insert("rotation_quaternion", frame=f)
     b = pb["Bacino"]
     R = b.bone.matrix_local.to_3x3()
-    b.location = R.inverted() @ posa.get("_sposta", Vector())
+    b.location = R.inverted() @ (posa.get("_sposta", Vector()) * SCALA)
     b.keyframe_insert("location", frame=f)
 
 
@@ -740,7 +850,7 @@ def idle(t, f):
     scatto = math.exp(-((t - 0.62) * 22) ** 2)
     aggiungi(posa, "Orecchio_L", Y, -18 * scatto)
     aggiungi(posa, "Orecchio_R", Y, 4 * math.sin(2 * math.pi * t))
-    coda(posa, -4, 6, t)
+    coda(posa, 0, 16, t, 3) if CANE else coda(posa, -4, 6, t)   # il cane scodinzola
     posa["_sposta"] = Vector((0, 0, -0.004 * (1 - respiro)))
     return posa
 
@@ -835,7 +945,7 @@ nuova_clip("Death", 36, morte)
 arm.animation_data.action = bpy.data.actions["Idle"]
 for b in pb:
     b.rotation_quaternion = Quaternion(); b.location = Vector()
-fbx = os.path.join(uscita, "lupo.fbx")
+fbx = os.path.join(uscita, NOME + ".fbx")
 for o in sc.objects:
     o.select_set(o in (arm, corpo, lod1, occhi, collare, ciuffi))
 vl.objects.active = arm
@@ -846,8 +956,8 @@ bpy.ops.export_scene.fbx(filepath=fbx, use_selection=True, embed_textures=False,
                          primary_bone_axis="Y", secondary_bone_axis="X", axis_forward="-Z", axis_up="Y",
                          object_types={"MESH", "ARMATURE"}, mesh_smooth_type="FACE",
                          apply_scale_options="FBX_SCALE_UNITS", global_scale=1.0, use_armature_deform_only=True)
-bpy.ops.wm.save_as_mainfile(filepath=os.path.join(uscita, "lupo.blend"))
-print("FATTO", fbx, {o.name: triangoli(o) for o in (corpo, lod1, occhi, collare, ciuffi)})
+bpy.ops.wm.save_as_mainfile(filepath=os.path.join(uscita, NOME + ".blend"))
+print("FATTO", fbx, {o.name: triangoli(o) for o in (corpo, lod1, occhi, collare, ciuffi) if o})
 
 # ------------------------------------------------------------------ render di controllo
 if foto:
@@ -885,7 +995,7 @@ if foto:
         sc.frame_set(frame)
         cam.location = posto
         cam.rotation_euler = (guarda - cam.location).to_track_quat("-Z", "Y").to_euler()
-        sc.render.filepath = os.path.join(foto, "g17a-blender-%s.png" % nome)
+        sc.render.filepath = os.path.join(foto, "%s-blender-%s.png" % (FOTO, nome))
         bpy.ops.render.render(write_still=True)
         print("FOTO", sc.render.filepath)
 
