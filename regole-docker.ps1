@@ -29,6 +29,9 @@ Set-Content -Path $lucchetto -Value @($PID, $io.StartTime.ToString("o")) -Encodi
 
 $progetto = "precursori-prove-docker"
 $envFile  = Join-Path $env:TEMP "precursori-prove-docker.env"
+# I backup della prova: fuori da Docker, come in produzione, cosi sopravvivono
+# al "down -v" della prova di ripristino. Si cancellano alla fine.
+$backupDir = Join-Path $env:TEMP "precursori-prove-docker-backup"
 
 function Hex([int]$byte) {
     $b = New-Object byte[] $byte
@@ -48,6 +51,7 @@ function Esci([int]$codice) {
     Compose logs --no-color webapi     2>&1 | Out-File "$log\regole-docker-webapi.log" -Encoding utf8
     Compose down -v --remove-orphans 2>&1 | Out-Null
     Remove-Item $envFile -Force -ErrorAction SilentlyContinue
+    Remove-Item $backupDir -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item $lucchetto -Force -ErrorAction SilentlyContinue
     Write-Output ""
     if ($codice -eq 0) { Write-Output "PROVE SUPERATE (stack in Docker)" } else { Write-Output "PROVE FALLITE (stack in Docker, codice $codice)" }
@@ -66,6 +70,19 @@ function Aspetta-Server([int]$dopoRighe) {
         Start-Sleep -Milliseconds 700
     }
     return $false
+}
+
+# Cosa c'e nel database: account, salvataggi del mondo e l'ultimo. Serve a
+# dire se il ripristino ha rimesso proprio il mondo del backup.
+function Stato-Mondo {
+    $q = "select (select count(*) from accounts) || ' account, ' || count(*) || ' salvataggi, ultimo ' || coalesce(max(object_key), '-') from world_snapshots"
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $deadline) {
+        $r = (Compose exec -T postgres psql -U precursori -d precursori -tAc $q 2>$null) -join ""
+        if ($LASTEXITCODE -eq 0 -and $r) { return $r.Trim() }
+        Start-Sleep -Milliseconds 700
+    }
+    return ""
 }
 
 function Aspetta-WebApi {
@@ -101,8 +118,11 @@ Set-Content -Path $envFile -Encoding ascii -Value @(
     "MINIO_USER=precursori",
     "MINIO_PASSWORD=$(Hex 24)",
     "AUTH_SECRET=$(Hex 32)",
-    "ADMIN=Torak"
+    "ADMIN=Torak",
+    "BACKUP_DIR=$($backupDir -replace '\\', '/')"
 )
+Remove-Item $backupDir -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
 
 Write-Output "=== fermo il server vero, se e acceso"
 Get-Process -Name "Precursori.GameServer","Precursori.WebApi" -ErrorAction SilentlyContinue |
@@ -151,12 +171,27 @@ Pop-Location
 if ($preparato -ne 0) {
     Write-Output "  FALLITA: preparazione non riuscita"
     $esito = 1
-} else {
-    # Come in regole.ps1: si aspetta almeno un salvataggio periodico.
-    Start-Sleep -Seconds 9
-    Compose restart gameserver 2>&1 | Out-Null
-    if (-not (Aspetta-Server 1)) { Write-Output "  il game server non e ripartito"; Esci 1 }
+}
 
+# Come in regole.ps1: si aspetta almeno un salvataggio periodico.
+Start-Sleep -Seconds 9
+
+# Il riavvio e uno stop e uno start: in mezzo, a game server fermo (cosi non
+# salva altro), si fa il backup del mondo appena preparato, che serve alla
+# prova del backup qui sotto. Prima un backup finto di otto anni fa, che il
+# giro deve togliere. Si fa anche se la preparazione e fallita: il backup non
+# dipende da quella.
+Compose stop gameserver 2>&1 | Out-Null
+Compose exec -T backup sh -c "mkdir -p /backup/precursori-20180101-000000 && date > /backup/precursori-20180101-000000/FATTO && touch -d 2018-01-01 /backup/precursori-20180101-000000" 2>&1 | Out-Null
+$backupOut = Compose exec -T backup sh /script/backup.sh adesso 2>&1
+$backupOk  = $LASTEXITCODE -eq 0
+$backupOut | ForEach-Object { "  backup: $_" }
+$statoPrima = Stato-Mondo
+
+Compose start gameserver 2>&1 | Out-Null
+if (-not (Aspetta-Server 1)) { Write-Output "  il game server non e ripartito"; Esci 1 }
+
+if ($preparato -eq 0) {
     Push-Location "$root\tools\loadtest"
     & dotnet run -c Release --no-build -- regole verifica
     $verificato = $LASTEXITCODE
@@ -164,6 +199,74 @@ if ($preparato -ne 0) {
 
     if ($verificato -ne 0) { Write-Output "  FALLITA"; $esito = 1 }
     else { Write-Output "  OK: lo zaino, la posizione e l'orda hanno superato il riavvio del container" }
+}
+
+# ---- backup e ripristino su uno stack buttato via --------------------------
+Write-Output ""
+Write-Output "--- backup: si butta via tutto (volumi compresi) e si ripristina dal backup"
+if (-not $backupOk) {
+    Write-Output "  FALLITA: il backup non e riuscito"
+    $esito = 1
+} else {
+    $elenco = @(Compose exec -T backup sh /script/backup.sh elenco 2>&1)
+    $elenco | ForEach-Object { "  elenco: $_" }
+    $completi = @($elenco | Select-String "completo").Count
+    if (@($elenco | Select-String "20180101").Count -gt 0) {
+        Write-Output "  FALLITA: il backup di otto anni fa non e stato tolto"; $esito = 1
+    }
+    # Uno all'accensione del servizio, uno chiesto qui.
+    if ($completi -lt 2) {
+        Write-Output "  FALLITA: attesi almeno 2 backup completi (accensione e richiesto), trovati $completi"; $esito = 1
+    }
+
+    # Il mondo perso davvero: via container e volumi. Resta solo la cartella
+    # dei backup, che e fuori da Docker.
+    Compose down -v --remove-orphans 2>&1 | Out-Null
+    Compose up -d postgres 2>&1 | Out-Null
+    $ripOut = Compose run --rm --no-deps backup ripristina 2>&1
+    $ripOk  = $LASTEXITCODE -eq 0
+    $ripOut | ForEach-Object { "  ripristino: $_" }
+    $statoDopo = Stato-Mondo
+    Write-Output "  mondo nel backup:   $statoPrima"
+    Write-Output "  mondo ripristinato: $statoDopo"
+    if (-not $ripOk) {
+        Write-Output "  FALLITA: il ripristino non e riuscito"; $esito = 1
+    } elseif ($statoPrima -ne $statoDopo -or $statoPrima -notmatch "msgpack") {
+        Write-Output "  FALLITA: il database ripristinato non e quello del backup"; $esito = 1
+    } else {
+        Compose up -d 2>&1 | Out-Null
+        if (-not (Aspetta-WebApi))   { Write-Output "  la web API non risponde dopo il ripristino"; Esci 1 }
+        if (-not (Aspetta-Server 0)) { Write-Output "  il game server non riparte dopo il ripristino"; Esci 1 }
+
+        # Il server deve aver caricato proprio l'ultimo salvataggio del
+        # backup: il suo nome finisce col tick (world/<data>_<tick>.msgpack).
+        $tick = if ($statoPrima -match "_(\d+)\.msgpack") { $Matches[1] } else { "?" }
+        # La riga arriva dopo "UDP started": il mondo si carica a server gia
+        # in ascolto, e un mondo grande ci mette qualche secondo.
+        $caricato = @()
+        $deadline = (Get-Date).AddSeconds(90)
+        while ($caricato.Count -eq 0 -and (Get-Date) -lt $deadline) {
+            $caricato = @(Compose logs --no-color gameserver 2>&1 | Select-String "Loaded world snapshot tick=(\d+)")
+            if ($caricato.Count -eq 0) { Start-Sleep -Milliseconds 700 }
+        }
+        $tickCaricato = if ($caricato.Count -gt 0) { $caricato[0].Matches[0].Groups[1].Value } else { "nessuno" }
+        if ($tickCaricato -ne $tick) {
+            Write-Output "  FALLITA: il server ha caricato il salvataggio del tick $tickCaricato invece del $tick"; $esito = 1
+        } else {
+            Write-Output "  OK: il database e quello del backup, account compresi, e il server ha caricato il mondo del tick $tick"
+        }
+
+        if ($preparato -eq 0) {
+            Push-Location "$root\tools\loadtest"
+            & dotnet run -c Release --no-build -- regole verifica
+            $verificato = $LASTEXITCODE
+            Pop-Location
+            if ($verificato -ne 0) { Write-Output "  FALLITA la verifica dopo il ripristino"; $esito = 1 }
+            else { Write-Output "  OK: dopo il ripristino lo zaino, la posizione e l'orda sono quelli del backup" }
+        } else {
+            Write-Output "  verifica delle sonde saltata: la preparazione era fallita"
+        }
+    }
 }
 
 # ---- rifiuto di aprire col segreto di sviluppo -----------------------------

@@ -18,3 +18,7 @@ msg/
 # Configurazione di produzione con le password vere: si prepara da
 # produzione/.env.esempio e resta solo sulla macchina dove gira.
 produzione/.env
+
+# Backup del mondo di produzione (produzione/backup.sh): restano solo sulla
+# macchina dove gira lo stack, come il .env.
+produzione/backup/

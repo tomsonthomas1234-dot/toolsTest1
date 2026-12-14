@@ -47,7 +47,7 @@ novembre, notte).
 | comando | cosa misura |
 |---|---|
 | `regole.ps1` | che il server **dica di no quando deve e ricordi quando deve** — nove controlli |
-| `regole-docker.ps1` | le stesse prove, contro lo stack di produzione in Docker (`produzione/`), acceso e buttato via a ogni giro |
+| `regole-docker.ps1` | le stesse prove, contro lo stack di produzione in Docker (`produzione/`), acceso e buttato via a ogni giro; in più backup, stack buttato via coi volumi e ripristino |
 | `bench.ps1` | quanto costa il server sotto carico: 200 client, snapshot interi contro differenziali |
 | `ispeziona.ps1` | cosa c'è costruito nel mondo vero, e chi possiede quali settori. Non modifica nulla |
 
@@ -95,5 +95,7 @@ direttamente dal loro eseguibile, senza passare dagli script.
 ## Produzione
 
 `produzione/` contiene lo stack per un server Linux: Dockerfile di game server e
-web API, `docker-compose.yml` senza password di ripiego, `.env.esempio`.
+web API, `docker-compose.yml` senza password di ripiego, `.env.esempio`, e il
+servizio `backup` (`backup.sh`: un backup al giorno, tenuto 7 giorni, e il
+ripristino).
 Istruzioni passo passo in `produzione/LEGGIMI.md`.

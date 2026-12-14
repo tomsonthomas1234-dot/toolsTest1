@@ -10,6 +10,7 @@ c'è: oggi né il server né la web API lo usano.
 | `.env.esempio` | i valori da scegliere: password, segreto, amministratore |
 | `Dockerfile.gameserver`, `Dockerfile.webapi` | come si costruiscono i due programmi |
 | `sql/` | le tabelle create al primo avvio (copia di `bootstrap/00_infra/sql`) |
+| `backup.sh` | backup giornaliero e ripristino del mondo (servizio `backup`) |
 | `docker-compose.prove.yml` | solo per `regole-docker.ps1`, mai in produzione |
 
 È separato da `bootstrap/00_infra/docker-compose.yml`, quello di sviluppo:
@@ -126,9 +127,10 @@ Ricostruisce solo quello che è cambiato e riavvia i container toccati.
   quello che è successo dopo l'ultimo salvataggio periodico. Il
   `stop_grace_period` di 30 secondi lascia solo finire un salvataggio già
   partito.
-- **Backup:** non ancora. È il compito A4. I dati stanno nei volumi Docker
-  `precursori_pg_data` e `precursori_minio_data`: `docker compose down -v`
-  **li cancella**, non usarlo mai qui.
+- **Backup:** uno al giorno, da solo (vedi "Backup e ripristino" qui sotto).
+  I dati stanno nei volumi Docker `precursori_pg_data` e
+  `precursori_minio_data`: `docker compose down -v` **li cancella**, non
+  usarlo mai qui.
 - **MinIO** usa il suo utente principale anche come chiave del game server.
   Per una alpha chiusa basta; più avanti conviene un utente dedicato con
   accesso al solo secchio `precursori`.
@@ -137,6 +139,50 @@ Ricostruisce solo quello che è cambiato e riavvia i container toccati.
   (un proxy come Caddy davanti alla porta 5080, con un dominio).
 - **Il segreto (`AUTH_SECRET`)** è lo stesso per web API e game server.
   Cambiarlo fa scadere tutti gli accessi.
+
+## Backup e ripristino
+
+Il servizio `backup` dello stack parte insieme agli altri e fa un backup
+appena acceso (se l'ultimo ha più di un giorno), poi uno al giorno. Tiene gli
+ultimi 7 giorni e cancella i più vecchi, ma mai l'ultimo. Lo script è
+`backup.sh`, accanto a questo file.
+
+Ogni backup è una cartella `precursori-AAAAMMGG-HHMMSS` (ora UTC) dentro
+`BACKUP_DIR` (nel `.env`; senza, `produzione/backup`, ignorata da git), con il
+database intero (account e indice dei salvataggi) e i file di MinIO (i
+salvataggi del mondo). Su un server vero conviene copiarla anche altrove, su
+un altro disco o un'altra macchina: un backup sullo stesso disco non salva da
+un disco rotto.
+
+Da questa cartella:
+
+```bash
+# un backup subito
+docker compose --env-file .env exec backup sh /script/backup.sh adesso
+# quelli che ci sono
+docker compose --env-file .env exec backup sh /script/backup.sh elenco
+```
+
+Ripristinare (il mondo torna com'era al momento del backup; quello che è
+successo dopo si perde). Game server, web API e MinIO vanno fermati prima,
+Postgres resta acceso:
+
+```bash
+docker compose --env-file .env stop gameserver webapi backup minio
+docker compose --env-file .env run --rm --no-deps backup ripristina
+docker compose --env-file .env up -d
+```
+
+Senza nome ripristina l'ultimo backup completo; per uno preciso si aggiunge il
+nome: `... backup ripristina precursori-20261214-030000`. Il ripristino
+funziona anche su uno stack appena creato, coi volumi vuoti: si accende solo
+Postgres (`up -d postgres`) e poi si ripristina come sopra.
+
+Da sapere: i salvataggi del mondo in MinIO oggi non si cancellano mai, quindi
+ogni backup è un po' più grande del precedente.
+
+`regole-docker.ps1` lo prova a ogni giro: backup, stack buttato via coi suoi
+volumi, ripristino, e le stesse verifiche della persistenza.
 
 ## Provarlo su questo PC
 

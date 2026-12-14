@@ -1,0 +1,3 @@
+# Gli script che girano nei container Linux devono avere i fine riga Unix,
+# anche se il repository si clona su Windows: con \r sh non li legge.
+*.sh text eol=lf
