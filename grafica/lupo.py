@@ -44,12 +44,25 @@
 # c'e' sempre: il cane ha sempre un padrone. Esce cane.fbx con cane_pelo.png,
 # cane_pelo_normal.png e cane.blend; foto di controllo g17b1-blender-*.png.
 # Il lupo esce identico a prima: ogni differenza passa da CANE.
+#
+# Gli Echi (backlog G17c): con --eco=<tipo> (eco, vagante, divoratore, araldo)
+# lo stesso script fa una delle quattro creature venute da un mondo finito.
+# Stesso scheletro e stesse clip del lupo, ma il corpo e' deformato per tipo
+# (ECHI qui sotto: Eco piccola e magra, Vagante lunga con le zampe sottili e la
+# testa bassa, Divoratore massiccio con la schiena a punte, Araldo enorme con la
+# corona di schegge) e la pelle non e' pelo: pietra nera lucida, con crepe che
+# brillano del viola degli Echi (#a765ff). Escono eco_<tipo>.fbx con
+# eco_<tipo>_pelo.png (colore), eco_<tipo>_pelo_normal.png (crepe in rilievo) e
+# eco_<tipo>_crepe.png (dove brilla, per l'emissione in Unity); niente collare,
+# niente ciuffi; l'Araldo ha in piu' "corona_LOD0". Foto g17c-<tipo>-blender-*.
+# Nel gioco li legge EchiBuilder.cs. Ogni differenza dal lupo passa da ECO.
 import bpy, bmesh, sys, os, math, random, addon_utils
 from mathutils import Vector, Matrix, Quaternion
 from mathutils.bvhtree import BVHTree
 
 args = sys.argv[sys.argv.index("--") + 1:]
 CANE = "--cane" in args
+ECO = next((a.split("=", 1)[1] for a in args if a.startswith("--eco=")), None)
 args = [a for a in args if not a.startswith("--")]
 uscita = os.path.abspath(args[0])
 foto = os.path.abspath(args[1]) if len(args) > 1 else None
@@ -64,6 +77,45 @@ VOXEL = 0.008          # grana della fusione: abbastanza fine per orecchie e dit
 TRI_LOD0 = 7000
 TRI_LOD1 = 2400
 TEX = 1024
+
+# Gli Echi, per tipo. scala: tutto il modello (il lupo e' 1); zampe: quanto si
+# allungano le zampe sotto il tronco (il tronco sale di conseguenza); lungo e
+# largo: il corpo in avanti e di lato; tw, th: grossezza del tronco (non della
+# testa); zr: grossezza delle zampe; coda: grossezza della coda; collo: gradi
+# di testa bassa tenuti in tutte le clip; punte: quante punte sulla schiena;
+# corona: le schegge sopra la testa. tri0, tri1: triangoli dei due LOD.
+ECHI = {
+    "eco":        dict(scala=0.72, zampe=1.00, lungo=1.00, largo=0.90, tw=0.72, th=0.78, zr=0.68, coda=0.50,
+                       collo=6, punte=0, corona=False, tri0=6000, tri1=2000),
+    "vagante":    dict(scala=1.10, zampe=1.65, lungo=1.18, largo=0.90, tw=0.74, th=0.84, zr=0.58, coda=0.50,
+                       collo=24, punte=0, corona=False, tri0=7000, tri1=2400),
+    "divoratore": dict(scala=1.55, zampe=0.92, lungo=1.05, largo=1.15, tw=1.40, th=1.25, zr=1.50, coda=1.10,
+                       collo=8, punte=11, corona=False, tri0=9000, tri1=3000),
+    "araldo":     dict(scala=2.55, zampe=1.12, lungo=1.00, largo=1.05, tw=1.12, th=1.08, zr=1.18, coda=0.90,
+                       collo=-8, punte=5, corona=True, tri0=11000, tri1=3600),
+}
+E = None
+ZG = 0.56              # sotto questa quota (zampe) si allunga, sopra si sposta in su
+ALZA = 0.0             # di quanto sale il tronco per le zampe lunghe
+if ECO:
+    if ECO not in ECHI:
+        raise SystemExit("--eco deve essere uno fra " + ", ".join(ECHI))
+    CANE = False
+    E = ECHI[ECO]
+    NOME = "eco_" + ECO
+    SCALA = E["scala"]
+    FOTO = "g17c-" + ECO
+    TRI_LOD0, TRI_LOD1 = E["tri0"], E["tri1"]
+    ALZA = ZG * (E["zampe"] - 1)
+
+
+def D(p):
+    """La deformazione dell'Eco: zampe allungate, corpo piu' lungo e largo. Per il lupo non fa niente."""
+    p = Vector(p)
+    if not ECO:
+        return p
+    z = p.z * E["zampe"] if p.z < ZG else p.z + ALZA
+    return Vector((p.x * E["largo"], p.y * E["lungo"], z))
 
 for o in list(bpy.data.objects):
     bpy.data.objects.remove(o, do_unlink=True)
@@ -112,7 +164,7 @@ OSSA = []   # (nome, testa, coda, padre)
 
 
 def osso(nome, testa, coda, padre):
-    OSSA.append((nome, Vector(testa), Vector(coda), padre))
+    OSSA.append((nome, D(testa), D(coda), padre))
 
 
 osso("Bacino", *M["spine.004"], None)
@@ -130,6 +182,10 @@ CODA = [Vector(v) for v in ((0, 0.43, 0.79), (0, 0.55, 0.735), (0, 0.65, 0.63), 
 if CANE:
     # il cane la porta alzata, a falce sopra la groppa
     CODA = [Vector(v) for v in ((0, 0.43, 0.79), (0, 0.53, 0.84), (0, 0.61, 0.91), (0, 0.65, 0.99), (0, 0.64, 1.06))]
+if ECO:
+    # la coda di un Eco pende giu', piu' dritta e senza il folto del lupo
+    CODA = [Vector(v) for v in ((0, 0.43, 0.79), (0, 0.55, 0.72), (0, 0.64, 0.60), (0, 0.70, 0.46), (0, 0.73, 0.32))]
+# osso() deforma gia' le posizioni dell'Eco: CODA la si deforma dopo, per i tubi
 for i in range(4):
     osso("Coda%d" % (i + 1), CODA[i], CODA[i + 1], "Bacino" if i == 0 else "Coda%d" % i)
 for s, l in ((1, "L"), (-1, "R")):
@@ -147,6 +203,7 @@ for s, l in ((1, "L"), (-1, "R")):
     osso("Stinco_" + l, *M["shin." + l], "Coscia_" + l)
     osso("Tarso_" + l, *M["foot." + l], "Stinco_" + l)
     osso("DitaP_" + l, *M["toe." + l], "Tarso_" + l)
+CODA = [D(v) for v in CODA]
 
 arm_data = bpy.data.armatures.new("Armature")
 arm = bpy.data.objects.new("Armature", arm_data)
@@ -236,6 +293,16 @@ if CANE:
             return (y, z, w * 0.92, h)
         return (y, z, w, h)
     TRONCO = [_cane(*sez) for sez in TRONCO]
+if ECO:
+    # il tronco dell'Eco: grossezza per tipo sul corpo, la testa segue solo
+    # la larghezza; centri spostati come le ossa (D)
+    def _eco(y, z, w, h):
+        t = smooth01(-0.47, -0.53, y)              # 0 corpo ... 1 testa
+        fw = E["tw"] + (E["largo"] - E["tw"]) * t
+        fh = E["th"] + (E["largo"] - E["th"]) * t
+        c = D((0, y, z))
+        return (c.y, c.z, w * fw, h * fh)
+    TRONCO = [_eco(*sez) for sez in TRONCO]
 
 
 def profilo(y):
@@ -266,23 +333,27 @@ def sezioni_lungo(punti, raggi, passi=3):
 bm = bmesh.new()
 tubo(bm, [((0, y, z), w, h) for y, z, w, h in TRONCO], esp=2.4)
 # mascella: sotto il muso, fusa con lui
-tubo(bm, [((0, -0.58, 0.815), 0.050, 0.030), ((0, -0.66, 0.800), 0.040, 0.022),
-          ((0, -0.75, 0.795), 0.030, 0.016), ((0, -0.81, 0.797), 0.016, 0.010)])
+LG = E["largo"] if ECO else 1.0          # la testa dell'Eco segue la larghezza
+ZR = E["zr"] if ECO else 1.0             # e le zampe la loro grossezza
+tubo(bm, [(D((0, -0.58, 0.815)), 0.050 * LG, 0.030 * LG), (D((0, -0.66, 0.800)), 0.040 * LG, 0.022 * LG),
+          (D((0, -0.75, 0.795)), 0.030 * LG, 0.016 * LG), (D((0, -0.81, 0.797)), 0.016 * LG, 0.010 * LG)])
 for s in (1, -1):
     # zampa davanti: dalla spalla (dentro il petto) alle dita
-    pts = [Vector((0.085 * s, -0.27, 0.80)), P["Omero_L"][0] * Vector((s, 1, 1)),
+    pts = [D((0.085 * s, -0.27, 0.80)), P["Omero_L"][0] * Vector((s, 1, 1)),
            P["Avambraccio_L"][0] * Vector((s, 1, 1)), P["Metacarpo_L"][0] * Vector((s, 1, 1)),
            P["Dita_L"][0] * Vector((s, 1, 1)) + Vector((0, 0, 0.012)),
            P["Dita_L"][1] * Vector((s, 1, 1)) + Vector((0, 0.01, 0.022))]
-    tubo(bm, sezioni_lungo(pts, [(0.080, 0.100), (0.070, 0.078), (0.042, 0.046), (0.031, 0.033),
-                                 (0.037, 0.030), (0.028, 0.018)], 3), su=Vector((0, -1, 0)))
+    tubo(bm, sezioni_lungo(pts, [(w * ZR, h * ZR) for w, h in (
+        (0.080, 0.100), (0.070, 0.078), (0.042, 0.046), (0.031, 0.033), (0.037, 0.030), (0.028, 0.018))], 3),
+         su=Vector((0, -1, 0)))
     # zampa dietro: coscia muscolosa, garretto alto
-    pts = [Vector((0.08 * s, 0.36, 0.78)), P["Coscia_L"][0] * Vector((s, 1, 1)),
+    pts = [D((0.08 * s, 0.36, 0.78)), P["Coscia_L"][0] * Vector((s, 1, 1)),
            P["Stinco_L"][0] * Vector((s, 1, 1)), P["Tarso_L"][0] * Vector((s, 1, 1)),
            P["DitaP_L"][0] * Vector((s, 1, 1)) + Vector((0, 0, 0.012)),
            P["DitaP_L"][1] * Vector((s, 1, 1)) + Vector((0, -0.01, 0.022))]
-    tubo(bm, sezioni_lungo(pts, [(0.092, 0.115), (0.094, 0.118), (0.060, 0.068), (0.031, 0.036),
-                                 (0.037, 0.030), (0.028, 0.018)], 3), su=Vector((0, -1, 0)))
+    tubo(bm, sezioni_lungo(pts, [(w * ZR, h * ZR) for w, h in (
+        (0.092, 0.115), (0.094, 0.118), (0.060, 0.068), (0.031, 0.036), (0.037, 0.030), (0.028, 0.018))], 3),
+         su=Vector((0, -1, 0)))
     # orecchio: cono schiacciato avanti-dietro, spesso abbastanza per i voxel
     b, c = P["Orecchio_L"][0] * Vector((s, 1, 1)), P["Orecchio_L"][1] * Vector((s, 1, 1))
     if CANE:
@@ -300,6 +371,35 @@ if CANE:
     # coda a pelo corto: sottile, si assottiglia verso la punta
     tubo(bm, sezioni_lungo([Vector((0, 0.40, 0.79))] + CODA[1:], [(0.034, 0.036), (0.033, 0.035), (0.029, 0.031),
                                                                   (0.023, 0.024), (0.011, 0.012)], 3))
+elif ECO:
+    # coda dell'Eco: una frusta di pietra che finisce a punta
+    k = E["coda"]
+    tubo(bm, sezioni_lungo([D((0, 0.40, 0.79))] + CODA[1:], [(0.060 * k, 0.064 * k), (0.050 * k, 0.054 * k),
+                                                            (0.040 * k, 0.042 * k), (0.028 * k, 0.030 * k),
+                                                            (0.010, 0.010)], 3))
+    # punte sulla schiena: coni che escono dal dorso piegati all'indietro, piu'
+    # alti sulle spalle (Divoratore lungo tutta la schiena, Araldo sul garrese)
+    n = E["punte"]
+    for i in range(n):
+        u = i / max(1, n - 1)
+        if E["corona"]:
+            y0 = (-0.34 + 0.28 * u) * E["lungo"]
+        else:
+            y0 = (-0.40 + 0.80 * u) * E["lungo"]
+        zc, w, h = profilo(y0)
+        alto = (0.10 + 0.10 * math.sin(math.pi * min(1.0, u * 1.3))) * (1.25 if not E["corona"] else 0.8)
+        r = 0.040 + 0.012 * random.random()
+        base = Vector((0, y0, zc + h - 0.03))
+        verso = Vector((0, 0.55, 1)).normalized()
+        tubo(bm, [(base, r, r * 1.3), (base + verso * alto * 0.45, r * 0.55, r * 0.70),
+                  (base + verso * alto * 0.85, 0.014, 0.016), (base + verso * alto, 0.008, 0.008)])
+        # due punte piu' piccole ai lati, sfalsate
+        if not E["corona"] and i % 2 == 1:
+            for s in (1, -1):
+                b2 = Vector((s * w * 0.55, y0 + 0.03, zc + h * 0.78 - 0.02))
+                v2 = Vector((s * 0.55, 0.5, 1)).normalized()
+                tubo(bm, [(b2, r * 0.7, r * 0.8), (b2 + v2 * alto * 0.5, r * 0.35, r * 0.4),
+                          (b2 + v2 * alto * 0.7, 0.008, 0.008)])
 else:
     # coda folta: piu' grossa a meta'
     tubo(bm, sezioni_lungo([Vector((0, 0.40, 0.79))] + CODA[1:], [(0.040, 0.045), (0.050, 0.055), (0.060, 0.064),
@@ -425,6 +525,29 @@ def colore_cane(co, n):
 if CANE:
     colore = colore_cane
 
+# L'Eco: pietra nera appena violacea, piu' scura sotto; nel secondo colore
+# (zona) il rosso dice quante crepe: tante su dorso, spalle e testa, poche
+# sulle zampe e sotto la pancia.
+OSSIDIANA = lineare((0.085, 0.075, 0.100))
+FONDO = lineare((0.040, 0.035, 0.050))
+
+
+def colore_eco(co, n):
+    x, y, z = co
+    zc, w, h = profilo(y)
+    rel = (z - zc) / max(h, 0.01)
+    yo = y / E["lungo"]
+    zampa = smooth01(zc - h - 0.01, zc - h - 0.08, z) if -0.45 < yo < 0.55 else 0.0
+    c = mescola(FONDO, OSSIDIANA, smooth01(-0.9, 0.5, rel))
+    crepe = (0.45 + 0.55 * smooth01(-0.3, 0.6, rel)) * (1 - 0.55 * zampa)
+    if yo < -0.50:
+        crepe = max(crepe, 0.65)                   # la testa e' tutta crepata
+    return c, (crepe, 0.0, 0.0)
+
+
+if ECO:
+    colore = colore_eco
+
 
 def scrivi_colori(o):
     me = o.data
@@ -520,9 +643,77 @@ nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 tex_n = nt.nodes.new("ShaderNodeTexImage"); tex_n.location = (700, -500)
 corpo.data.materials.append(mat_bake)
 
+# L'Eco: invece del pelo, crepe. Due reti di Voronoi (bordi delle celle) sul
+# corpo, una larga e una fine, spezzate da un rumore perche' non coprano tutto
+# e pesate dalla zona (rosso). Tre cotture: colore (pietra con un po' di
+# grana, crepe piu' scure), crepe (bianco dove brilla) e rilievo (crepe incise).
+emis_crepe = None
+if ECO:
+    def rete(scala, largo, x, y):
+        vo = nt.nodes.new("ShaderNodeTexVoronoi"); vo.location = (x, y)
+        vo.feature = "DISTANCE_TO_EDGE"
+        vo.inputs["Scale"].default_value = scala
+        sp = nodo(nt, "ShaderNodeTexNoise", x - 400, y, Scale=3.0, Detail=3.0)
+        nt.links.new(tc.outputs["Object"], sp.inputs["Vector"])
+        dis = nt.nodes.new("ShaderNodeMix"); dis.data_type = "VECTOR"; dis.location = (x - 200, y)
+        dis.inputs["Factor"].default_value = 0.16
+        nt.links.new(tc.outputs["Object"], dis.inputs[4]); nt.links.new(sp.outputs["Color"], dis.inputs[5])
+        nt.links.new(dis.outputs[1], vo.inputs["Vector"])
+        mr = nt.nodes.new("ShaderNodeMapRange"); mr.location = (x + 200, y)
+        mr.interpolation_type = "SMOOTHSTEP"
+        mr.inputs["From Min"].default_value = 0.0; mr.inputs["From Max"].default_value = largo
+        mr.inputs["To Min"].default_value = 1.0; mr.inputs["To Max"].default_value = 0.0
+        nt.links.new(vo.outputs["Distance"], mr.inputs["Value"])
+        return mr
 
-def cuoci(tipo, img):
-    nt.links.new((emis if tipo == "EMIT" else bsdf).outputs[0], out.inputs["Surface"])
+    larga = rete(5.0, 0.022, -1200, -700)
+    fine = rete(14.0, 0.014, -1200, -1000)
+    # dove ci sono crepe: un rumore largo, alzato dalla zona
+    dove = nodo(nt, "ShaderNodeTexNoise", -1200, -1300, Scale=2.2, Detail=2.0)
+    nt.links.new(tc.outputs["Object"], dove.inputs["Vector"])
+    mr = nt.nodes.new("ShaderNodeMapRange"); mr.location = (-900, -1300)
+    mr.inputs["From Min"].default_value = 0.46; mr.inputs["From Max"].default_value = 0.60
+    nt.links.new(dove.outputs["Fac"], mr.inputs["Value"])
+    pz = nt.nodes.new("ShaderNodeMath"); pz.operation = "MULTIPLY"; pz.location = (-700, -1300)
+    nt.links.new(mr.outputs["Result"], pz.inputs[0]); nt.links.new(sep.outputs["Red"], pz.inputs[1])
+    ff = nt.nodes.new("ShaderNodeMath"); ff.operation = "MULTIPLY"; ff.location = (-700, -1000)
+    nt.links.new(fine.outputs["Result"], ff.inputs[0]); ff.inputs[1].default_value = 0.5
+    mx = nt.nodes.new("ShaderNodeMath"); mx.operation = "MAXIMUM"; mx.location = (-500, -850)
+    nt.links.new(larga.outputs["Result"], mx.inputs[0]); nt.links.new(ff.outputs[0], mx.inputs[1])
+    crepa = nt.nodes.new("ShaderNodeMath"); crepa.operation = "MULTIPLY"; crepa.location = (-300, -900)
+    crepa.use_clamp = True
+    nt.links.new(mx.outputs[0], crepa.inputs[0]); nt.links.new(pz.outputs[0], crepa.inputs[1])
+    emis_crepe = nt.nodes.new("ShaderNodeEmission"); emis_crepe.location = (500, -900)
+    nt.links.new(crepa.outputs[0], emis_crepe.inputs["Color"])
+    # colore: pietra * grana fine * (1 - 0.6 crepa)
+    grana = nodo(nt, "ShaderNodeTexNoise", -650, -1500, Scale=60.0, Detail=3.0)
+    nt.links.new(tc.outputs["Object"], grana.inputs["Vector"])
+    g1 = nt.nodes.new("ShaderNodeMath"); g1.operation = "MULTIPLY_ADD"; g1.location = (-400, -1500)
+    nt.links.new(grana.outputs["Fac"], g1.inputs[0]); g1.inputs[1].default_value = 0.5; g1.inputs[2].default_value = 0.75
+    g2 = nt.nodes.new("ShaderNodeMath"); g2.operation = "MULTIPLY_ADD"; g2.location = (-200, -1500)
+    nt.links.new(crepa.outputs[0], g2.inputs[0]); g2.inputs[1].default_value = -0.6; g2.inputs[2].default_value = 1.0
+    g3 = nt.nodes.new("ShaderNodeMath"); g3.operation = "MULTIPLY"; g3.location = (0, -1500)
+    nt.links.new(g1.outputs[0], g3.inputs[0]); nt.links.new(g2.outputs[0], g3.inputs[1])
+    mul_e = nt.nodes.new("ShaderNodeMix"); mul_e.data_type = "RGBA"; mul_e.blend_type = "MULTIPLY"; mul_e.location = (250, -1400)
+    mul_e.inputs["Factor"].default_value = 1.0
+    nt.links.new(vc.outputs["Color"], mul_e.inputs[6]); nt.links.new(g3.outputs[0], mul_e.inputs[7])
+    emis_eco = nt.nodes.new("ShaderNodeEmission"); emis_eco.location = (500, -1400)
+    nt.links.new(mul_e.outputs[2], emis_eco.inputs["Color"])
+    # rilievo: crepe incise e un po' di grana sulla pietra
+    alt = nt.nodes.new("ShaderNodeMath"); alt.operation = "MULTIPLY_ADD"; alt.location = (0, -1700)
+    nt.links.new(crepa.outputs[0], alt.inputs[0]); alt.inputs[1].default_value = -1.0
+    nt.links.new(g1.outputs[0], alt.inputs[2])
+    bump_e = nodo(nt, "ShaderNodeBump", 250, -1700, Strength=0.7, Distance=0.006)
+    nt.links.new(alt.outputs[0], bump_e.inputs["Height"])
+    bsdf_e = nt.nodes.new("ShaderNodeBsdfPrincipled"); bsdf_e.location = (500, -1700)
+    nt.links.new(bump_e.outputs["Normal"], bsdf_e.inputs["Normal"])
+    # le cotture del lupo prendono queste al posto delle sue
+    emis, bsdf = emis_eco, bsdf_e
+    img_crepe = bpy.data.images.new(NOME + "_crepe", TEX, TEX, alpha=False)
+
+
+def cuoci(tipo, img, sorgente=None):
+    nt.links.new((sorgente or (emis if tipo == "EMIT" else bsdf)).outputs[0], out.inputs["Surface"])
     tex_n.image = img
     for n in nt.nodes:
         n.select = False
@@ -541,6 +732,8 @@ def cuoci(tipo, img):
 
 cuoci("EMIT", img_pelo)
 cuoci("NORMAL", img_norm)
+if ECO:
+    cuoci("EMIT", img_crepe, emis_crepe)
 
 # materiale vero (lo stesso nome lo legge AnimaliBuilder)
 mat_pelo = bpy.data.materials.new("pelo")
@@ -554,6 +747,16 @@ t3 = nt2.nodes.new("ShaderNodeTexImage"); t3.image = img_norm
 nm = nt2.nodes.new("ShaderNodeNormalMap")
 nt2.links.new(t3.outputs["Color"], nm.inputs["Color"]); nt2.links.new(nm.outputs["Normal"], b2.inputs["Normal"])
 b2.inputs["Roughness"].default_value = 0.9
+VIOLA = lineare((0.655, 0.396, 1.0))     # #a765ff, il viola degli Echi
+if ECO:
+    # pietra lucida, le crepe che brillano (solo per i render: in Unity lo fa EchiBuilder)
+    b2.inputs["Roughness"].default_value = 0.22
+    t4 = nt2.nodes.new("ShaderNodeTexImage"); t4.image = img_crepe
+    mv = nt2.nodes.new("ShaderNodeMix"); mv.data_type = "RGBA"; mv.blend_type = "MULTIPLY"
+    mv.inputs["Factor"].default_value = 1.0
+    nt2.links.new(t4.outputs["Color"], mv.inputs[6]); mv.inputs[7].default_value = (*VIOLA, 1)
+    nt2.links.new(mv.outputs[2], b2.inputs["Emission Color"])
+    b2.inputs["Emission Strength"].default_value = 6.0
 corpo.data.materials.clear()
 corpo.data.materials.append(mat_pelo)
 
@@ -572,12 +775,19 @@ def materiale(nome, colore, rough=0.6):
 bm = bmesh.new()
 for s in (1, -1):
     r = bmesh.ops.create_uvsphere(bm, u_segments=10, v_segments=7, radius=0.0125)
-    bmesh.ops.translate(bm, verts=r["verts"], vec=Vector((0.047 * s, -0.637, 0.897)))
+    bmesh.ops.translate(bm, verts=r["verts"], vec=D((0.047 * s, -0.637, 0.897)))
 me = bpy.data.meshes.new("occhi"); bm.to_mesh(me); bm.free()
 occhi = bpy.data.objects.new("occhi_LOD0", me); sc.collection.objects.link(occhi)
 for p in me.polygons:
     p.use_smooth = True
-me.materials.append(materiale("occhi", lineare((0.36, 0.24, 0.10)), 0.15))
+if ECO:
+    # occhi dell'Eco: due braci viola
+    mo = materiale("occhi", VIOLA, 0.3)
+    mo.node_tree.nodes.get("Principled BSDF").inputs["Emission Color"].default_value = (*VIOLA, 1)
+    mo.node_tree.nodes.get("Principled BSDF").inputs["Emission Strength"].default_value = 8.0
+    me.materials.append(mo)
+else:
+    me.materials.append(materiale("occhi", lineare((0.36, 0.24, 0.10)), 0.15))
 
 # Il collare segue la pelle del collo: raggi dal centro del collo, in un piano
 # perpendicolare al collo, fino alla pelle; sopra, una fascia piatta di cuoio.
@@ -618,11 +828,15 @@ me = bpy.data.meshes.new("collare"); bm.to_mesh(me); bm.free()
 collare = bpy.data.objects.new("collare", me); sc.collection.objects.link(collare)
 me.materials.append(materiale("collare", lineare((0.34, 0.21, 0.12)), 0.55))
 print("COLLARE raggi mancati:", mancati)
+if ECO:
+    # nessuno addomestica un Eco
+    bpy.data.objects.remove(collare, do_unlink=True)
+    collare = None
 
 # ------------------------------------------------------------------ ciuffi
 # Il cane non li ha: pelo corto, e sul lupo sembravano macchie (nota di Tommaso).
 ciuffi = None
-if not CANE:
+if not CANE and not ECO:
     # Una texture di peli col ritaglio, disegnata qui pixel per pixel: ciuffi che
     # partono stretti dal basso e si aprono verso l'alto.
     CW, CH = 128, 256
@@ -698,14 +912,46 @@ if not CANE:
     me.materials.append(mc)
     print("CIUFFI", len(punti))
 
+# ------------------------------------------------------------------ corona
+# L'Araldo: sette schegge di cristallo in cerchio sopra la testa, piegate in
+# fuori, a faccette (niente lisciatura: devono sembrare taglienti). Rigide
+# sull'osso della testa, viola e accese.
+corona = None
+if ECO and E["corona"]:
+    bm = bmesh.new()
+    zc, w, h = profilo(-0.57 * E["lungo"])
+    centro = Vector((0, -0.565 * E["lungo"], zc + h + 0.035))
+    for i in range(7):
+        a = 2 * math.pi * i / 7 + 0.2
+        lung = 0.11 + 0.05 * (i % 2) + 0.02 * random.random()
+        r = 0.020 + 0.006 * random.random()
+        su_ = bmesh.ops.create_cone(bm, cap_ends=True, segments=5, radius1=r, radius2=0.0, depth=lung * 0.72)
+        bmesh.ops.translate(bm, verts=su_["verts"], vec=Vector((0, 0, lung * 0.36)))
+        giu = bmesh.ops.create_cone(bm, cap_ends=True, segments=5, radius1=0.0, radius2=r, depth=lung * 0.28)
+        bmesh.ops.translate(bm, verts=giu["verts"], vec=Vector((0, 0, -lung * 0.14)))
+        vs = su_["verts"] + giu["verts"]
+        dove = centro + Vector((math.cos(a) * 0.115, math.sin(a) * 0.095, 0.02 * (i % 2)))
+        rot = Matrix.Rotation(a, 3, "Z") @ Matrix.Rotation(math.radians(24), 3, "Y")
+        bmesh.ops.rotate(bm, verts=vs, cent=Vector(), matrix=rot)
+        bmesh.ops.translate(bm, verts=vs, vec=dove)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    me = bpy.data.meshes.new("corona"); bm.to_mesh(me); bm.free()
+    corona = bpy.data.objects.new("corona_LOD0", me); sc.collection.objects.link(corona)
+    mcr = materiale("corona", VIOLA, 0.1)
+    mcr.node_tree.nodes.get("Principled BSDF").inputs["Emission Color"].default_value = (*VIOLA, 1)
+    mcr.node_tree.nodes.get("Principled BSDF").inputs["Emission Strength"].default_value = 5.0
+    me.materials.append(mcr)
+    print("CORONA", triangoli(corona), "triangoli")
+
 # ------------------------------------------------------------------ scala
 # Il cane e' il lupo rimpicciolito: scheletro e pezzi, tutti con l'origine nel
 # punto zero, scalati e applicati prima dei pesi (nessuno ha ancora un padre).
 # Gli spostamenti del bacino nelle clip si scalano in chiave().
 if SCALA != 1.0:
     for o in sc.objects:
-        o.select_set(o in (arm, corpo, occhi, collare))
-        if o in (arm, corpo, occhi, collare):
+        o.select_set(o in (arm, corpo, occhi, collare, corona))
+        if o in (arm, corpo, occhi, collare, corona):
             o.scale = (SCALA, SCALA, SCALA)
     vl.objects.active = arm
     bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
@@ -745,7 +991,10 @@ def pesi_da_corpo(o, rigido=None):
 
 
 pesi_da_corpo(occhi, "Testa")
-pesi_da_corpo(collare)
+if collare:
+    pesi_da_corpo(collare)
+if corona:
+    pesi_da_corpo(corona, "Testa")
 if ciuffi:
     pesi_da_corpo(ciuffi)
 
@@ -782,6 +1031,11 @@ def locale(nome, q):
 
 def chiave(posa, f):
     """posa: {osso: [(asse, gradi), ...]}, piu' '_sposta' (vettore) e '_ruota' per il bacino."""
+    if ECO and E["collo"]:
+        # la testa bassa (o alta, l'Araldo) dell'Eco in ogni posa
+        posa = dict(posa)
+        posa["Collo1"] = posa.get("Collo1", []) + [(X, E["collo"])]
+        posa["Testa"] = posa.get("Testa", []) + [(X, -0.4 * E["collo"])]
     for b in pb:
         q = Quaternion()
         for asse, g in posa.get(b.name, []):
@@ -850,7 +1104,7 @@ def idle(t, f):
     scatto = math.exp(-((t - 0.62) * 22) ** 2)
     aggiungi(posa, "Orecchio_L", Y, -18 * scatto)
     aggiungi(posa, "Orecchio_R", Y, 4 * math.sin(2 * math.pi * t))
-    coda(posa, 0, 16, t, 3) if CANE else coda(posa, -4, 6, t)   # il cane scodinzola
+    coda(posa, 0, 16, t, 3) if CANE else coda(posa, -4, 6 if not ECO else 10, t)   # il cane scodinzola
     posa["_sposta"] = Vector((0, 0, -0.004 * (1 - respiro)))
     return posa
 
@@ -931,7 +1185,10 @@ def morte(t, f):
     aggiungi(posa, "Coda1", Z, 25 * giu)
     # il corpo si corica sul fianco: rotazione intorno al suo asse (Y) e giu' a terra
     aggiungi(posa, "Bacino", Y, 86 * giu)
-    posa["_sposta"] = Vector((0.10 * giu, 0, -0.10 * cede - 0.52 * giu))
+    # Un Eco scende finche' il fianco tocca terra: di piu' il Vagante, che ha le
+    # zampe lunghe, di meno il Divoratore, che e' largo.
+    cade = 0.72 + ALZA - max(0.20, 0.148 * E["tw"] + 0.03) if ECO else 0.52
+    posa["_sposta"] = Vector((0.10 * giu, 0, -0.10 * cede - cade * giu))
     return posa
 
 
@@ -947,7 +1204,7 @@ for b in pb:
     b.rotation_quaternion = Quaternion(); b.location = Vector()
 fbx = os.path.join(uscita, NOME + ".fbx")
 for o in sc.objects:
-    o.select_set(o in (arm, corpo, lod1, occhi, collare, ciuffi))
+    o.select_set(o in (arm, corpo, lod1, occhi, collare, ciuffi, corona))
 vl.objects.active = arm
 arm.animation_data.action = None
 bpy.ops.export_scene.fbx(filepath=fbx, use_selection=True, embed_textures=False, path_mode="STRIP",
@@ -957,7 +1214,7 @@ bpy.ops.export_scene.fbx(filepath=fbx, use_selection=True, embed_textures=False,
                          object_types={"MESH", "ARMATURE"}, mesh_smooth_type="FACE",
                          apply_scale_options="FBX_SCALE_UNITS", global_scale=1.0, use_armature_deform_only=True)
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(uscita, NOME + ".blend"))
-print("FATTO", fbx, {o.name: triangoli(o) for o in (corpo, lod1, occhi, collare, ciuffi) if o})
+print("FATTO", fbx, {o.name: triangoli(o) for o in (corpo, lod1, occhi, collare, ciuffi, corona) if o})
 
 # ------------------------------------------------------------------ render di controllo
 if foto:
@@ -979,7 +1236,7 @@ if foto:
     w.node_tree.nodes["Background"].inputs[1].default_value = 0.8
     sole = bpy.data.objects.new("sole", bpy.data.lights.new("sole", "SUN")); sole.data.energy = 3.5
     sole.rotation_euler = (math.radians(50), 0, math.radians(35)); sc.collection.objects.link(sole)
-    bpy.ops.mesh.primitive_plane_add(size=6)
+    bpy.ops.mesh.primitive_plane_add(size=6 * max(1.0, SCALA))
     terra = bpy.context.object
     terra.data.materials.append(materiale("terra", (0.30, 0.33, 0.22), 0.9))
     cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam")); sc.collection.objects.link(cam)
@@ -993,7 +1250,10 @@ if foto:
         except Exception:
             pass
         sc.frame_set(frame)
-        cam.location = posto
+        # gli Echi grandi si fotografano da piu' lontano, nelle stesse inquadrature
+        k = SCALA * (1 + 0.5 * (E["zampe"] - 1)) if ECO else 1.0
+        cam.location = posto * k
+        guarda = guarda * k
         cam.rotation_euler = (guarda - cam.location).to_track_quat("-Z", "Y").to_euler()
         sc.render.filepath = os.path.join(foto, "%s-blender-%s.png" % (FOTO, nome))
         bpy.ops.render.render(write_still=True)
