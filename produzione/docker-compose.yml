@@ -93,6 +93,30 @@ services:
     # gia partito. Quello che succede dopo l'ultimo salvataggio si perde.
     stop_grace_period: 30s
 
+  # Backup del mondo: uno appena parte (se l'ultimo ha piu di un giorno), poi
+  # uno al giorno, tenuti 7 giorni. Database e salvataggi finiscono nella
+  # cartella BACKUP_DIR (di ripiego ./backup, accanto a questo file, ignorata
+  # da git). Stessa immagine di Postgres: ha gia pg_dump, pg_restore e tar.
+  # Come ripristinare: LEGGIMI.md, "Backup e ripristino".
+  backup:
+    image: postgres:16
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["sh", "/script/backup.sh"]
+    command: ["ciclo"]
+    environment:
+      PGHOST: postgres
+      PGUSER: precursori
+      PGDATABASE: precursori
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./backup.sh:/script/backup.sh:ro
+      - ${BACKUP_DIR:-./backup}:/backup
+      # In scrittura solo per il ripristino; il giro giornaliero la legge.
+      - minio_data:/minio-data
+
 volumes:
   pg_data:
   minio_data:
