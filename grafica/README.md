@@ -90,6 +90,14 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   Con `--cane` fa il cane (G17b1, `cane.fbx`): stesso scheletro e stesse clip, tutto scalato a 0,8, orecchie
   cadenti, coda alzata, pelo corto fulvo e bianco, niente ciuffi. Li legge `AnimaliBuilder.cs` (prefab Wolf,
   TameWolf, FriendlyWolf e Dog); foto e controlli in `AnimaliScreenshot.cs`.
+- `suini.py` — cinghiale, cinghiale domestico e maiale (G17b2): lo stesso metodo del lupo (tubi fusi col Remesh,
+  pelo cotto 1K con normal map, stesse 33 ossa coi nomi del lupo e stesse clip), misure da suino scritte a mano
+  (zampe corte, testa a cuneo col disco del grugno). Ogni misura ha il valore del cinghiale e del maiale, il
+  domestico sta in mezzo. Il cinghiale ha la cresta di setole e le zanne (oggetto `zanne_LOD0`), il domestico le
+  ha corte, il maiale ha il ricciolo della coda e gli orecchi a lembo.
+  `blender -b --python suini.py -- C:\precursori\asset-esterni\unity\ProvaStile\Generati\Animali [cartella foto] --tipo=cinghiale`
+  (oppure `--tipo=domestico`, `--tipo=maiale`); escono `cinghiale.fbx`, `cinghiale_domestico.fbx`, `maiale.fbx`.
+  Li legge `AnimaliBuilder.cs` (prefab Boar, DomesticBoar, Pig).
 - `catalogo_vestiti.py`, `render_veloce.py`, `render_modello.py`, `conta.py` — foto e conteggi per controllare.
 - `polyhaven-scarica.sh`, `stoffe-scarica.sh` — cosa è stato scaricato e da dove (rifarli scarica di nuovo).
 
@@ -143,6 +151,9 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   la sezione del tronco a quella quota (superellisse, esponente 2,4) e si mette il pezzo fuori di un paio di cm.
 - Riscrivendo i prefab dei lupi (`AnimaliBuilder.Batch`) i loro controller escono con gli ID rimescolati e
   materiali e prefab con le fini riga cambiate: se il lupo non è cambiato, quei file non si committano.
+- Il metarig "quadrupede di base" di Rigify ha le stesse misure di quello del lupo (zampe lunghe): per un suino
+  le posizioni delle ossa vanno scritte a mano. I puntini chiari del brizzolato, forti come sul lupo, su un
+  mantello quasi nero sembrano neve: sul cinghiale vanno tenuti scuri e radi.
 - Fuori dal gioco (script delle foto) la pelle di un corpo si rifà una sola volta per fotogramma: campionando
   una seconda posa sullo stesso personaggio, le armi (oggetti rigidi) la seguono e il corpo no. Per ogni posa
   servono personaggi nuovi (`ArmiScreenshot.Mossi`). Le clip di Mixamo si chiamano tutte "mixamo.com": la posa
