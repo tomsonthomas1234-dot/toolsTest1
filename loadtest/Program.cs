@@ -12,13 +12,20 @@ using LiteNetLib;
 using LiteNetLib.Utils;
 using Precursori.Shared.Net;
 
+// Il Ctrl+C della prova di spegnimento (S4), in un processo a parte: chi lo
+// manda perde la propria console. Prima di tutto il resto, niente account.
+if (args.Length == 2 && args[0] == "ctrlc") return CtrlC.Manda(int.Parse(args[1]));
+
 bool modoRegole = args.Length > 0 && args[0] == "regole";
 if (modoRegole) args = args.Skip(1).ToArray();
 
 // Sotto-modalita delle regole: le due meta della prova di persistenza girano in
 // processi diversi, con in mezzo il server spento e riacceso.
 string metaPersistenza = null;
-if (modoRegole && args.Length > 0 && (args[0] == "prepara" || args[0] == "verifica"))
+// Lo stesso per lo spegnimento (S4): "spegnimento-prepara" spegne il server
+// con Ctrl+C, "spegnimento-verifica" guarda dopo la riaccensione.
+if (modoRegole && args.Length > 0 && (args[0] == "prepara" || args[0] == "verifica" ||
+                                      args[0] == "spegnimento-prepara" || args[0] == "spegnimento-verifica"))
 {
     metaPersistenza = args[0];
     args = args.Skip(1).ToArray();
@@ -122,6 +129,13 @@ if (modoRegole)
     //
     // La moderazione usa la prima sonda e non la quarta: prima di tutto,
     // e dopo il riavvio per ultima, cosi' non si mette in mezzo.
+    // Lo spegnimento ha la sua sonda, amministratrice solo per darsi il legno:
+    // lo zaino delle altre prove di persistenza non c'entra.
+    if (metaPersistenza == "spegnimento-prepara")
+        return ProvaSpegnimento.Prepara(TokenSonda(16), host, port) ? 0 : 1;
+    if (metaPersistenza == "spegnimento-verifica")
+        return ProvaSpegnimento.Verifica(TokenSonda(16), host, port) ? 0 : 1;
+
     if (metaPersistenza == "prepara")
         return Regole.CoviPrepara(tokens[1], host, port)
              & Regole.RadicatiPrepara(tokens[1], host, port)

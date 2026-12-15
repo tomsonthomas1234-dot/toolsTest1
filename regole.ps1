@@ -48,6 +48,8 @@ function Avvia-ServerDiProva([string]$logFile) {
     # sonda0004: quella del registro, che fa anche la prova "rituali e rischio"
     # e deve poter leggere e fissare il suo contatore dei rituali.
     $env:Server__Admins__14 = "sonda0004"
+    # sonda0016: quella dello spegnimento (S4), solo per darsi il legno.
+    $env:Server__Admins__15 = "sonda0016"
     # Mondo separato. Le prove piantano muri e stendardi: senza questo finiscono
     # nel mondo vero, ed e' gia' successo — uno stendardo di prova aveva
     # rivendicato un settore nella partita vera.
@@ -64,6 +66,7 @@ function Avvia-ServerDiProva([string]$logFile) {
     Remove-Item Env:\Server__Admins__2
     for ($i = 3; $i -le 13; $i++) { Remove-Item "Env:\Server__Admins__$i" }
     Remove-Item Env:\Server__Admins__14
+    Remove-Item Env:\Server__Admins__15
     Remove-Item Env:\Persistence__MinioBucket
 
     $deadline = (Get-Date).AddSeconds(90)
@@ -179,6 +182,57 @@ if ($preparato -ne 0) {
 
     if ($verificato -ne 0) { Write-Output "  FALLITA"; $esito = 1 }
     else { Write-Output "  OK: lo zaino, la posizione, le abilita, l'orda, la roba a terra, il bando e il silenzio hanno superato il riavvio" }
+}
+
+# ---- salvataggio allo spegnimento (S4) --------------------------------------
+#
+# La prova qui sopra aspetta il salvataggio periodico e poi uccide il server.
+# Questa spegne come si fa davvero, con Ctrl+C e una sonda ancora dentro, subito
+# dopo averle dato del legno: il legno deve esserci dopo la riaccensione, e il
+# mondo ricaricato dev'essere proprio quello salvato allo spegnimento (stesso
+# tick nei due log), non un salvataggio periodico capitato in mezzo.
+Write-Output ""
+Write-Output "--- salvataggio allo spegnimento (Ctrl+C)"
+
+Push-Location "$root\tools\loadtest"
+& dotnet run -c Release --no-build -- regole spegnimento-prepara
+$spento = $LASTEXITCODE
+Pop-Location
+
+if ($spento -ne 0) {
+    Write-Output "  FALLITA: preparazione o spegnimento non riusciti"
+    $esito = 1
+    Ferma-SoloServer
+} else {
+    # Il `dotnet run` che lo aveva lanciato esce subito dopo il server.
+    Start-Sleep -Milliseconds 1500
+    $salvato = Select-String -Path "$log\regole-server2.log" -Pattern "\[SPEGNIMENTO\] mondo salvato tick=(\d+)" |
+        Select-Object -Last 1
+    Avvia-ServerDiProva "$log\regole-server3.log"
+
+    Push-Location "$root\tools\loadtest"
+    & dotnet run -c Release --no-build -- regole spegnimento-verifica
+    $ritrovato = $LASTEXITCODE
+    Pop-Location
+
+    $caricato = Select-String -Path "$log\regole-server3.log" -Pattern "Loaded world snapshot tick=(\d+)" |
+        Select-Object -First 1
+    $tickSalvato  = if ($salvato)  { $salvato.Matches[0].Groups[1].Value }  else { "nessuno" }
+    $tickCaricato = if ($caricato) { $caricato.Matches[0].Groups[1].Value } else { "nessuno" }
+    Write-Output "  salvato allo spegnimento al tick $tickSalvato, ricaricato il tick $tickCaricato"
+
+    if (-not $salvato) {
+        Write-Output "  FALLITA: nel log del server non c'e' il salvataggio allo spegnimento"
+        $esito = 1
+    } elseif ($tickSalvato -ne $tickCaricato) {
+        Write-Output "  FALLITA: il mondo ricaricato non e' quello salvato allo spegnimento"
+        $esito = 1
+    } elseif ($ritrovato -ne 0) {
+        Write-Output "  FALLITA"
+        $esito = 1
+    } else {
+        Write-Output "  OK: spento con Ctrl+C, il legno dato un attimo prima c'e' ancora"
+    }
 }
 
 # ---- il resoconto del mondo (A1b) ------------------------------------------
