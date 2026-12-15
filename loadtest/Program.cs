@@ -61,24 +61,51 @@ var tokens = new List<string>(clients);
 for (int i = 0; i < clients; i++)
 {
     string name = $"{prefisso}{i:D4}";
-    string token = await Auth("login", name) ?? await Auth("register", name);
+    string token = await Accedi(name);
     if (token == null) { Console.WriteLine($"  {name}: autenticazione fallita"); continue; }
     tokens.Add(token);
     if ((i + 1) % 25 == 0) Console.WriteLine($"  autenticati {i + 1}/{clients}");
 }
 Console.WriteLine($"token ottenuti: {tokens.Count}/{clients}");
 
-async Task<string> Auth(string endpoint, string name)
+// Accesso, e registrazione solo se l'account non c'e' ancora (401). Un errore
+// della web API (500, tempo scaduto) non vuol dire "account mancante": prima
+// si provava a registrarsi lo stesso, la registrazione cadeva sul nome gia'
+// preso e la sonda restava senza token, cioe' una prova fallita per un
+// intoppo del database e non per le regole (P11). Ora si riprova un paio di
+// volte, e se non va si scrive perche'.
+async Task<string> Accedi(string name)
+{
+    string ultimo = null;
+    for (int tentativo = 1; tentativo <= 3; tentativo++)
+    {
+        var (token, stato) = await Auth("login", name);
+        if (token != null) return token;
+        if (stato == 401)
+        {
+            (token, stato) = await Auth("register", name);
+            if (token != null) return token;
+        }
+        ultimo = stato == 0 ? "nessuna risposta" : $"HTTP {stato}";
+        if (stato == 400) break;
+        await Task.Delay(1000 * tentativo);
+    }
+    Console.WriteLine($"  {name}: accesso non riuscito dopo i tentativi ({ultimo})");
+    return null;
+}
+
+// Il token, oppure il codice HTTP del rifiuto (0 se la web API non ha risposto).
+async Task<(string token, int stato)> Auth(string endpoint, string name)
 {
     try
     {
         var r = await http.PostAsJsonAsync($"{api}/auth/{endpoint}",
                                            new { name, password = "caricocarico" });
-        if (!r.IsSuccessStatusCode) return null;
+        if (!r.IsSuccessStatusCode) return (null, (int)r.StatusCode);
         var body = await r.Content.ReadFromJsonAsync<AuthReply>();
-        return body?.token;
+        return (body?.token, 200);
     }
-    catch { return null; }
+    catch { return (null, 0); }
 }
 
 // ---- modalita amministratore ---------------------------------------------
@@ -110,7 +137,7 @@ if (modoRegole)
     // Il bersaglio della moderazione: un account suo, non amministratore. Il
     // token si chiede ogni volta, perche' un bando non tocca l'account web.
     string TokenBersaglio() =>
-        Auth("login", Regole.Bersaglio).Result ?? Auth("register", Regole.Bersaglio).Result;
+        Accedi(Regole.Bersaglio).Result;
 
     // Le due sonde degli identificativi (P10): account loro, cosi' gli zaini
     // delle altre prove di persistenza non c'entrano. Si preparano dopo lo
@@ -120,7 +147,7 @@ if (modoRegole)
     string TokenSonda(int i)
     {
         var n = $"{prefisso}{i:D4}";
-        return Auth("login", n).Result ?? Auth("register", n).Result;
+        return Accedi(n).Result;
     }
 
     // L'orda d'ufficio prima dello zaino, e dopo il riavvio lo zaino prima
@@ -222,7 +249,7 @@ if (modoRegole)
         ("santuario",               () =>
         {
             var st = Enumerable.Range(5, 11)
-                .Select(i => { var n = $"{prefisso}{i:D4}"; return (Auth("login", n).Result ?? Auth("register", n).Result); })
+                .Select(i => Accedi($"{prefisso}{i:D4}").Result)
                 .ToArray();
             if (st.Any(t => t == null)) { Console.WriteLine("  FALLITA: sonde del santuario non autenticate"); return false; }
             return Regole.Santuario(st, host, port);
