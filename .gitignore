@@ -22,3 +22,7 @@ produzione/.env
 # Backup del mondo di produzione (produzione/backup.sh): restano solo sulla
 # macchina dove gira lo stack, come il .env.
 produzione/backup/
+
+# Lo zip del client da mandare agli amici (client-windows.ps1, compito A6):
+# si rifa quando serve e pesa centinaia di MB.
+distribuzione/

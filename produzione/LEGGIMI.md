@@ -254,6 +254,21 @@ Da sapere:
   accende e spegne due volte un progetto a parte (`precursori-prova-casa`) con
   valori generati a caso, mai il `.env` vero, e alla fine lo butta via.
 
+Il client da mandare agli amici (compito A6), con Unity chiuso:
+
+```
+& C:\precursori\tools\client-windows.ps1
+```
+
+Fa la build Windows e prepara `tools\distribuzione\Precursori-windows.zip`,
+con un `LEGGIMI.txt` per chi gioca e un `server.txt` che punta al nome
+DuckDNS scritto in `.env` (`DUCKDNS_DOMINIO`, con `GAME_PORT` e
+`WEBAPI_PORT`; nient'altro del `.env` viene letto). Senza il nome lo zip
+punta a 127.0.0.1 e lo script avvisa: così non va mandato. Il gioco legge
+`server.txt` (accanto a `Precursori.exe`) a ogni avvio: per cambiare server
+basta cambiare la riga `server`, senza rifare la build. La prova è
+`& C:\precursori\tools\client-windows-prova.ps1`.
+
 ## Provarlo su questo PC
 
 ```
