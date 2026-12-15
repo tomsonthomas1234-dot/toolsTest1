@@ -27,6 +27,10 @@ $root = "C:\precursori"
 $prod = "$root\tools\produzione"
 $progetto = "precursori-prova-casa"
 $envFile  = Join-Path $env:TEMP "precursori-prova-casa.env"
+# I backup della prova in una cartella sua, svuotata a ogni giro: senza,
+# finivano in produzione\backup (quella di ripiego dello stack vero) e un
+# backup lasciato da un giro prima faceva fallire "backup appena fatto".
+$backupProva = Join-Path $env:TEMP "precursori-prova-casa-backup"
 $esito = 0
 
 function Hex([int]$byte) {
@@ -66,6 +70,7 @@ function Fine {
     Write-Output "--- butto via lo stack di prova (solo '$progetto')"
     if (Test-Path $envFile) { Compose down -v --remove-orphans 2>&1 | Out-Null }
     Remove-Item $envFile -Force -ErrorAction SilentlyContinue
+    Remove-Item $backupProva -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item Env:\PRECURSORI_CASA_ENV, Env:\PRECURSORI_CASA_PROGETTO -ErrorAction SilentlyContinue
     if ($script:esito -eq 0) { Write-Output "PROVA DI CASA SUPERATA" } else { Write-Output "PROVA DI CASA FALLITA" }
     exit $script:esito
@@ -84,9 +89,12 @@ Set-Content -Path $envFile -Encoding ascii -Value @(
     "MINIO_USER=precursori",
     "MINIO_PASSWORD=$(Hex 24)",
     "AUTH_SECRET=$(Hex 32)",
-    "ADMIN=Torak"
+    "ADMIN=Torak",
+    "BACKUP_DIR=$backupProva"
 )
 $env:PRECURSORI_CASA_ENV = $envFile
+Remove-Item $backupProva -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $backupProva | Out-Null
 
 # Un giro interrotto puo aver lasciato la prova accesa.
 Compose down -v --remove-orphans 2>&1 | Out-Null
