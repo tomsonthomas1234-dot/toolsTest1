@@ -13,6 +13,7 @@ ogni volta, e "consenti sempre" non serve a niente.
 | `run.ps1` | avvia web API e game server veri, fermando prima le istanze vere già attive; non fa niente se stanno girando le prove |
 | `casa.ps1` | accende lo stack di produzione in Docker su questo PC, per giocare da casa con gli amici (`produzione/.env` obbligatorio); si rifiuta se girano `run.ps1` o le prove. Vedi `produzione/LEGGIMI.md`, "Giocare da casa" |
 | `casa-stop.ps1` | lo spegne, lasciando mondo e account nei volumi (mai `down -v`) |
+| `client-windows.ps1` | con Unity chiuso, la build Windows del client in `client-unity/PersecutoriCLient/Build/Windows` (con `server.txt` su 127.0.0.1, per `run.ps1`) e lo zip da mandare agli amici in `distribuzione/Precursori-windows.zip`, con un `LEGGIMI.txt` e un `server.txt` che punta al nome DuckDNS di `produzione/.env` (`DUCKDNS_DOMINIO`), se c è. L indirizzo si cambia poi in `server.txt` accanto a `Precursori.exe`, senza rifare la build |
 | `ship.ps1` | committa e pusha i repository che hanno modifiche **e** un messaggio pronto in `msg/` |
 
 `ship.ps1` legge i messaggi da `msg/<repo>.txt` e cancella il file a commit
@@ -51,6 +52,7 @@ novembre, notte).
 | `regole.ps1` | che il server **dica di no quando deve e ricordi quando deve** — nove controlli |
 | `regole-docker.ps1` | le stesse prove, contro lo stack di produzione in Docker (`produzione/`), acceso e buttato via a ogni giro; in più backup, stack buttato via coi volumi e ripristino |
 | `casa-prova.ps1` | `casa.ps1` e `casa-stop.ps1` due volte di fila su un progetto Docker a parte con valori a caso: rifiuti, accensione, spegnimento, mondo e account che restano |
+| `client-windows-prova.ps1` | la build fatta da `client-windows.ps1` parte da sola (`-provaconnessione`), legge `server.txt` ed entra: nel server di sviluppo avviato lì sul mondo di prova (con un indirizzo e con un nome), con una porta sbagliata (deve dire "irraggiungibile") e nello stack di `casa.ps1` su un progetto Docker a parte. Si rifiuta se è acceso un server o girano le prove |
 | `bench.ps1` | quanto costa il server sotto carico: 200 client, snapshot interi contro differenziali |
 | `ispeziona.ps1` | cosa c'è costruito nel mondo vero, e chi possiede quali settori. Non modifica nulla |
 
