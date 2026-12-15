@@ -122,10 +122,12 @@ Ricostruisce solo quello che è cambiato e riavvia i container toccati.
 
 ## Da sapere
 
-- **Il mondo si salva a intervalli, non allo spegnimento.** Un riavvio perde
-  quello che è successo dopo l'ultimo salvataggio periodico. Il
-  `stop_grace_period` di 30 secondi lascia solo finire un salvataggio già
-  partito.
+- **Il mondo si salva ogni 5 secondi e allo spegnimento** (S4). Con
+  `docker compose stop` (o Ctrl+C sul PC) il server ferma il gioco, fa un
+  ultimo salvataggio ed esce, dentro i 30 secondi di `stop_grace_period`; nel
+  log compare `[SPEGNIMENTO] mondo salvato`. Un processo ucciso di colpo
+  (`docker kill`, PC che si spegne senza preavviso) perde ancora fino a 5
+  secondi.
 - **Backup:** non ancora. È il compito A4. I dati stanno nei volumi Docker
   `precursori_pg_data` e `precursori_minio_data`: `docker compose down -v`
   **li cancella**, non usarlo mai qui.

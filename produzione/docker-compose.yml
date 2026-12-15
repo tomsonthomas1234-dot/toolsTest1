@@ -88,9 +88,10 @@ services:
       Persistence__PostgresConnString: Host=postgres;Port=5432;Database=precursori;Username=precursori;Password=${POSTGRES_PASSWORD}
     ports:
       - "${GAME_PORT:-27015}:27015/udp"
-    # Il mondo si salva solo a intervalli, non allo spegnimento (oggi
-    # server.Stop non salva): il margine serve a lasciar finire un salvataggio
-    # gia partito. Quello che succede dopo l'ultimo salvataggio si perde.
+    # Al SIGTERM di `docker compose stop` il server ferma il tick, aspetta il
+    # salvataggio periodico gia partito e ne fa un ultimo (S4): l'host gli da
+    # fino a 25 secondi, dentro questi 30. Compose ferma il server prima di
+    # Postgres e MinIO (ne dipende), quindi l'ultimo salvataggio li trova accesi.
     stop_grace_period: 30s
 
 volumes:
