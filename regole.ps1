@@ -243,8 +243,17 @@ Write-Output ""
 Write-Output "--- resoconto del mondo con --report"
 $env:Persistence__MinioBucket = "precursori-prove"
 Push-Location "$root\bootstrap\02_gameserver\src\Precursori.GameServer"
-$resoconto = dotnet run --no-build -- --report 2>&1 | Out-String
-$letto = $LASTEXITCODE
+# Fino a tre tentativi, ma solo se il mondo non si e' potuto leggere: la
+# connessione verso Docker ogni tanto resta appesa sotto il carico delle prove
+# (P11, "The operation has timed out"). Un resoconto letto e sbagliato non si
+# riprova: quello e' un difetto vero.
+for ($tentativo = 1; $tentativo -le 3; $tentativo++) {
+    $resoconto = dotnet run --no-build -- --report 2>&1 | Out-String
+    $letto = $LASTEXITCODE
+    if ($letto -eq 0 -or $resoconto -notmatch "Resoconto non leggibile") { break }
+    Write-Output "  resoconto non leggibile al tentativo ${tentativo}: riprovo"
+    Start-Sleep -Seconds 3
+}
 Pop-Location
 Remove-Item Env:\Persistence__MinioBucket
 Write-Output $resoconto
