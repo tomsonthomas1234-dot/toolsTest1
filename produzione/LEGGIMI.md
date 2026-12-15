@@ -207,9 +207,20 @@ Si rifiuta se manca `.env`, se Docker è spento, se sta girando il server di
 `run.ps1` o le prove (`regole.ps1`, `bench.ps1`, `regole-docker.ps1`): usano
 le stesse porte. Aspetta che game server e web API rispondano, dice se ha
 ricaricato il mondo salvato, e stampa l'indirizzo pubblico di casa, il nome
-DuckDNS (quando c'è, compito S3) e i due comandi `New-NetFirewallRule` per il
-firewall di Windows, **senza lanciarli**: vanno lanciati una volta sola, a
-mano, in un PowerShell da amministratore.
+DuckDNS con l'esito del primo aggiornamento (vedi sotto) e i due comandi
+`New-NetFirewallRule` per il firewall di Windows, **senza lanciarli**: vanno
+lanciati una volta sola, a mano, in un PowerShell da amministratore.
+
+Il nome DuckDNS: con le righe `DUCKDNS_DOMINIO` e `DUCKDNS_TOKEN` in `.env`
+(vedi `.env.esempio`; il nome senza `.duckdns.org`, il token dalla pagina di
+duckdns.org), `casa.ps1` accende anche il servizio `duckdns` (profilo `casa`
+del `docker-compose.yml`), che dice a DuckDNS l'indirizzo di casa appena parte
+e poi ogni 5 minuti. Senza le due righe lo stack parte lo stesso, senza nome.
+Com'è andato l'ultimo aggiornamento:
+`docker compose -p precursori -f C:\precursori\tools\produzione\docker-compose.yml --env-file C:\precursori\tools\produzione\.env --profile casa logs duckdns`.
+"OK" va bene; "RIFIUTATO (KO)" vuol dire nome o token sbagliati in `.env`. Il
+token non compare mai nel log. Sulla macchina remota (fase 2) il profilo non
+si accende e il servizio non parte.
 
 Spegnere:
 

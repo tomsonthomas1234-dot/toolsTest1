@@ -11,9 +11,8 @@
 # mondo e gli account.
 #
 # Il game server ha 30 secondi per chiudere (stop_grace_period nel
-# docker-compose.yml). Oggi non salva allo spegnimento (compito S4): si perde
-# quello che e successo dopo l'ultimo salvataggio periodico, cioe al massimo
-# qualche secondo.
+# docker-compose.yml): in quel tempo fa un ultimo salvataggio (compito S4),
+# quindi non si perde niente.
 #
 # Solo per casa-prova.ps1: con PRECURSORI_CASA_ENV e PRECURSORI_CASA_PROGETTO
 # nell'ambiente spegne un altro progetto Docker. A mano non servono.
@@ -49,13 +48,14 @@ if ((Accesi).Count -eq 0) {
 
 Write-Output "=== spengo lo stack '$progetto' (il game server puo metterci fino a 30 secondi)"
 if (Test-Path $envFile) {
-    & docker compose -p $progetto -f "$prod\docker-compose.yml" --env-file $envFile stop 2>&1 |
+    # --profile casa: senza, compose non ferma il servizio duckdns (S3).
+    & docker compose -p $progetto -f "$prod\docker-compose.yml" --env-file $envFile --profile casa stop 2>&1 |
         ForEach-Object { "  " + $_ }
 } else {
     # Senza il file dei valori docker compose non legge il docker-compose.yml
     # (le password sono obbligatorie): si fermano i container per etichetta.
-    # Prima il gioco e l'accesso, poi i database.
-    foreach ($s in @("gameserver", "webapi", "minio", "postgres")) {
+    # Prima il gioco e l'accesso, poi il resto, i database per ultimi.
+    foreach ($s in @("gameserver", "webapi", "duckdns", "backup", "minio", "postgres")) {
         $id = @(& docker ps -q --filter "label=com.docker.compose.project=$progetto" --filter "label=com.docker.compose.service=$s" 2>$null)
         if ($id.Count -gt 0) { & docker stop -t 30 $id 2>&1 | Out-Null; Write-Output "  fermato $s" }
     }
