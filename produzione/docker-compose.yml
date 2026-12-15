@@ -142,6 +142,24 @@ services:
       # In scrittura solo per il ripristino; il giro giornaliero la legge.
       - minio_data:/minio-data
 
+  # Il nome DuckDNS (compito S3): aggiorna l'indirizzo di casa appena parte e
+  # poi ogni 5 minuti. Solo nel profilo "casa", che casa.ps1 accende quando in
+  # .env ci sono DUCKDNS_DOMINIO e DUCKDNS_TOKEN: sulla macchina remota, con
+  # un indirizzo fisso e un dominio vero, non parte. Immagine di MinIO, che ha
+  # gia curl: niente da scaricare. Il token non finisce mai nel log (vedi
+  # duckdns.sh); "docker compose logs duckdns" dice com'e andato l'ultimo giro.
+  duckdns:
+    image: minio/minio:RELEASE.2024-12-13T22-19-12Z
+    profiles: ["casa"]
+    restart: unless-stopped
+    entrypoint: ["bash", "/script/duckdns.sh"]
+    command: ["ciclo"]
+    environment:
+      DUCKDNS_DOMINIO: ${DUCKDNS_DOMINIO:-}
+      DUCKDNS_TOKEN: ${DUCKDNS_TOKEN:-}
+    volumes:
+      - ./duckdns.sh:/script/duckdns.sh:ro
+
 volumes:
   pg_data:
   minio_data:

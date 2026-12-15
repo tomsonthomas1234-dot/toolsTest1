@@ -19,8 +19,13 @@
 #     qualcos'altro tiene la porta del gioco: e la stessa, 27015.
 #
 # Non apre niente da solo: stampa l'indirizzo pubblico, il nome DuckDNS (se
-# c'e in .env, compito S3) e i comandi per il firewall di Windows, da lanciare
-# a mano come amministratore.
+# c'e in .env) e i comandi per il firewall di Windows, da lanciare a mano come
+# amministratore.
+#
+# Se in .env ci sono DUCKDNS_DOMINIO e DUCKDNS_TOKEN accende anche il servizio
+# "duckdns" (profilo "casa" del docker-compose.yml, compito S3), che tiene il
+# nome aggiornato con l'indirizzo di casa ogni 5 minuti, e dice com'e andato il
+# primo aggiornamento. Senza le due righe lo stack parte lo stesso, senza.
 #
 # Solo per casa-prova.ps1: con PRECURSORI_CASA_ENV e PRECURSORI_CASA_PROGETTO
 # nell'ambiente usa un altro file di valori e un altro progetto Docker, cosi
@@ -46,8 +51,11 @@ if ($env:PRECURSORI_CASA_ENV) {
     Write-Output "(prova: progetto Docker '$progetto', valori da un file di prova)"
 }
 
+# $profili si decide piu sotto, letto il file dei valori: "--profile casa"
+# solo se c'e DuckDNS.
+$profili = @()
 function Compose {
-    & docker compose -p $progetto -f "$prod\docker-compose.yml" --env-file $envFile @args
+    & docker compose -p $progetto -f "$prod\docker-compose.yml" --env-file $envFile @script:profili @args
 }
 
 # Una riga del file dei valori, senza mai stampare le altre (ci sono le password).
@@ -95,6 +103,18 @@ if ($suPc.Count -gt 0) {
     Write-Output "Sta girando il server sul PC (run.ps1 o le prove): $(($suPc | ForEach-Object { "$($_.ProcessName) PID $($_.Id)" }) -join ', ')."
     Write-Output "Usa le stesse porte. Chiudilo prima (o aspetta che finiscano le prove). Non accendo niente."
     exit 1
+}
+
+# DuckDNS (S3): servono tutte e due le righe.
+$duck      = Valore "DUCKDNS_DOMINIO" ""
+$duckToken = Valore "DUCKDNS_TOKEN" ""
+$conDuck   = [bool]($duck -and $duckToken)
+if ($conDuck) {
+    $profili = @("--profile", "casa")
+} else {
+    # Tolte le righe da .env, il servizio acceso una volta prima non deve
+    # restare a girare da solo.
+    & docker compose -p $progetto -f "$prod\docker-compose.yml" --env-file $envFile --profile casa rm -s -f duckdns 2>&1 | Out-Null
 }
 
 $portaGioco = [int](Valore "GAME_PORT" "27015")
@@ -181,12 +201,34 @@ if ($prova) {
         Write-Output "Indirizzo pubblico: non trovato (internet assente o servizio giu)."
     }
 }
-$duck = Valore "DUCKDNS_DOMINIO" ""
 if ($duck) {
     if ($duck -notmatch "\.") { $duck = "$duck.duckdns.org" }
     Write-Output "Nome: $duck  (controllo da telefono, wifi spento: http://${duck}:$portaWeb/health)"
+}
+if ($conDuck) {
+    # Il primo aggiornamento parte appena acceso il container: si aspetta la
+    # sua riga (il token nel log non c'e, lo toglie duckdns.sh). Senza
+    # --since: se il container era gia acceso e non e cambiato, l'ultima riga
+    # e l'esito dell'ultimo giro.
+    $esitoDuck = $null
+    $deadline = (Get-Date).AddSeconds(45)
+    while ((Get-Date) -lt $deadline) {
+        $esitoDuck = Compose logs --no-color duckdns 2>&1 |
+            Select-String "\[DUCKDNS\] .*(aggiornato|RIFIUTATO|non raggiungibile|inattesa|non aggiorno)" |
+            Select-Object -Last 1
+        if ($esitoDuck) { break }
+        Start-Sleep -Milliseconds 700
+    }
+    if ($esitoDuck) {
+        Write-Output "DuckDNS: $($esitoDuck.Line -replace '^.*\[DUCKDNS\]\s*', '')"
+    } else {
+        Write-Output "DuckDNS: ancora nessuna risposta (piu tardi: docker compose -p $progetto logs duckdns)."
+    }
+    Write-Output "Il nome si aggiorna da solo ogni 5 minuti finche lo stack e acceso."
+} elseif ($duck) {
+    Write-Output "Manca DUCKDNS_TOKEN in .env: il nome NON si aggiorna da solo."
 } else {
-    Write-Output "Nome DuckDNS: non ancora impostato (riga DUCKDNS_DOMINIO in .env, compito S3)."
+    Write-Output "Nome DuckDNS: non impostato (righe DUCKDNS_DOMINIO e DUCKDNS_TOKEN in .env, vedi .env.esempio)."
 }
 
 Write-Output ""

@@ -11,7 +11,11 @@
 #   - accenda, risponda, e casa-stop.ps1 spenga tutto;
 #   - salute.ps1 dica sano lo stack sano, e se ne accorga quando la web API,
 #     il game server o il servizio di backup sono giu (A4b);
-#   - il mondo e gli account restino fra le due accensioni.
+#   - il mondo e gli account restino fra le due accensioni;
+#   - senza le righe DuckDNS lo stack parta senza il servizio duckdns, e con
+#     un nome e un token finti (seconda accensione) il servizio parta, provi
+#     l'aggiornamento (DuckDNS risponde KO) e scriva l'esito senza il token
+#     (compito S3).
 # Alla fine butta via i volumi della prova (solo quelli: il nome del progetto
 # e scritto qui sotto, non viene da fuori).
 #
@@ -37,11 +41,18 @@ function Lancia([string]$script) {
     $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\tools\$script" 2>&1
     $codice = $LASTEXITCODE
     $out | ForEach-Object { "    | $_" } | Write-Host
+    $script:uscita = ($out | Out-String)
     return $codice
 }
 
+# --profile casa: cosi anche il servizio duckdns finisce nel "down -v" e nei
+# controlli.
 function Compose {
-    & docker compose -p $progetto -f "$prod\docker-compose.yml" --env-file $envFile @args
+    & docker compose -p $progetto -f "$prod\docker-compose.yml" --env-file $envFile --profile casa @args
+}
+
+function DuckAcceso {
+    @(& docker ps -q --filter "label=com.docker.compose.project=$progetto" --filter "label=com.docker.compose.service=duckdns" 2>$null).Count -gt 0
 }
 
 function Accesi { @(& docker ps -q --filter "label=com.docker.compose.project=$progetto" 2>$null) }
@@ -97,6 +108,7 @@ Write-Output "=== prima accensione"
 $c = Lancia "casa.ps1"
 Controlla ($c -eq 0) "casa.ps1 ha acceso (codice $c)"
 if ($c -ne 0) { Fine }
+Controlla (-not (DuckAcceso)) "senza le righe DuckDNS il servizio duckdns non parte"
 
 $nome = "provacasa"
 $parola = Hex 12
@@ -169,11 +181,32 @@ $volumi = @(& docker volume ls -q --filter "label=com.docker.compose.project=$pr
 Controlla ($volumi.Count -ge 2) "i volumi restano dopo lo spegnimento ($($volumi.Count))"
 
 # ---- seconda accensione --------------------------------------------------------
-Write-Output "=== seconda accensione"
+# Con DuckDNS: un nome e un token finti, inventati qui (il token ha la forma di
+# quelli veri). DuckDNS li rifiuta (KO), ed e quello che si controlla: il
+# servizio parte, chiede, dice l'esito e il token non compare da nessuna parte.
+$tokenFinto = [guid]::NewGuid().ToString()
+$nomeFinto  = "precursori-prova-$(Hex 4)"
+Add-Content -Path $envFile -Encoding ascii -Value @(
+    "DUCKDNS_DOMINIO=$nomeFinto",
+    "DUCKDNS_TOKEN=$tokenFinto"
+)
+
+Write-Output "=== seconda accensione, con DuckDNS (nome e token finti)"
 $da = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
 $c = Lancia "casa.ps1"
 Controlla ($c -eq 0) "casa.ps1 ha riacceso (codice $c)"
 if ($c -ne 0) { Fine }
+
+Controlla (DuckAcceso) "con le due righe il servizio duckdns e acceso"
+$logDuck = Compose logs --no-color duckdns 2>&1 | Out-String
+$rigaDuck = ($logDuck -split "`n") | Where-Object { $_ -match "\[DUCKDNS\] $nomeFinto\.duckdns\.org: " } | Select-Object -Last 1
+Controlla ([bool]$rigaDuck) "il servizio ha provato l'aggiornamento e scritto l'esito: $(($rigaDuck -replace '^.*\[DUCKDNS\]\s*', '').Trim())"
+Controlla ($uscita -match "DuckDNS: ") "casa.ps1 dice com'e andato DuckDNS"
+$tokenVisto = ($logDuck.Contains($tokenFinto)) -or ($uscita.Contains($tokenFinto)) -or
+    ((Get-Content "$root\tools\logs\casa-up.log" -Raw -ErrorAction SilentlyContinue) -match [regex]::Escape($tokenFinto))
+Controlla (-not $tokenVisto) "il token non compare nel log del servizio, nell'uscita di casa.ps1 ne in casa-up.log"
+$argomenti = & docker compose -p $progetto -f "$prod\docker-compose.yml" --env-file $envFile --profile casa top duckdns 2>&1 | Out-String
+Controlla (-not $argomenti.Contains($tokenFinto)) "il token non compare fra gli argomenti dei processi del container"
 
 $riga = Compose logs --no-color --since $da gameserver 2>&1 | Select-String "Loaded world snapshot tick=(\d+)" | Select-Object -Last 1
 $tick = if ($riga) { [int]$riga.Matches[0].Groups[1].Value } else { 0 }
