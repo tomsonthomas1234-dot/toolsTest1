@@ -13,6 +13,7 @@ ogni volta, e "consenti sempre" non serve a niente.
 | `run.ps1` | avvia web API e game server veri, fermando prima le istanze vere già attive; non fa niente se stanno girando le prove |
 | `casa.ps1` | accende lo stack di produzione in Docker su questo PC, per giocare da casa con gli amici (`produzione/.env` obbligatorio); si rifiuta se girano `run.ps1` o le prove. Vedi `produzione/LEGGIMI.md`, "Giocare da casa" |
 | `casa-stop.ps1` | lo spegne, lasciando mondo e account nei volumi (mai `down -v`) |
+| `salute.ps1` | dice in una riga se lo stack di casa sta bene: gioco (tick che gira), accesso, ultimo backup; esce con 1 se qualcosa non va. Non accende né riavvia niente |
 | `ship.ps1` | committa e pusha i repository che hanno modifiche **e** un messaggio pronto in `msg/` |
 
 `ship.ps1` legge i messaggi da `msg/<repo>.txt` e cancella il file a commit
@@ -50,7 +51,7 @@ novembre, notte).
 |---|---|
 | `regole.ps1` | che il server **dica di no quando deve e ricordi quando deve** — nove controlli |
 | `regole-docker.ps1` | le stesse prove, contro lo stack di produzione in Docker (`produzione/`), acceso e buttato via a ogni giro; in più backup, stack buttato via coi volumi e ripristino |
-| `casa-prova.ps1` | `casa.ps1` e `casa-stop.ps1` due volte di fila su un progetto Docker a parte con valori a caso: rifiuti, accensione, spegnimento, mondo e account che restano |
+| `casa-prova.ps1` | `casa.ps1` e `casa-stop.ps1` due volte di fila su un progetto Docker a parte con valori a caso: rifiuti, accensione, spegnimento, mondo e account che restano, `salute.ps1` sano e poi con web API, game server o backup giù |
 | `bench.ps1` | quanto costa il server sotto carico: 200 client, snapshot interi contro differenziali |
 | `ispeziona.ps1` | cosa c'è costruito nel mondo vero, e chi possiede quali settori. Non modifica nulla |
 

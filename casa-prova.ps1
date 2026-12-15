@@ -9,6 +9,8 @@
 # lo stack vero ne il mondo di sviluppo. Controlla che:
 #   - casa.ps1 si rifiuti senza file di valori e con le prove in corso;
 #   - accenda, risponda, e casa-stop.ps1 spenga tutto;
+#   - salute.ps1 dica sano lo stack sano, e se ne accorga quando la web API,
+#     il game server o il servizio di backup sono giu (A4b);
 #   - il mondo e gli account restino fra le due accensioni.
 # Alla fine butta via i volumi della prova (solo quelli: il nome del progetto
 # e scritto qui sotto, non viene da fuori).
@@ -108,6 +110,57 @@ Controlla $registrato "account '$nome' registrato"
 
 # Il mondo si salva ogni 5 secondi: se ne lasciano passare un paio.
 Start-Sleep -Seconds 12
+
+# ---- salute.ps1 (A4b) ----------------------------------------------------------
+# Il controllo di salute di Docker gira ogni 15 secondi: si aspetta che dia
+# tutto sano, poi si rompe qualcosa apposta e salute.ps1 se ne deve accorgere.
+Write-Output "=== salute.ps1"
+function Salute {
+    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\tools\salute.ps1" 2>&1
+    $script:saluteCodice = $LASTEXITCODE
+    $script:saluteRiga = "$($out | Select-Object -Last 1)"
+    Write-Host "    | $script:saluteRiga"
+}
+$sano = $false
+$deadline = (Get-Date).AddSeconds(150)
+while ((Get-Date) -lt $deadline) {
+    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\tools\salute.ps1" 2>&1
+    if ($LASTEXITCODE -eq 0) { $sano = $true; break }
+    Start-Sleep -Seconds 5
+}
+Salute
+Controlla ($sano -and $saluteRiga -match "^SALUTE OK: gioco ok \(tick \d+\), accesso ok, ultimo backup 0 h fa") "tutto sano: gioco col tick, accesso, backup appena fatto"
+
+$fileVivo = "$(Compose exec -T gameserver cat /tmp/precursori-vivo 2>$null)".Trim()
+Start-Sleep -Seconds 6
+$fileVivo2 = "$(Compose exec -T gameserver cat /tmp/precursori-vivo 2>$null)".Trim()
+Controlla ($fileVivo -match "^tick=\d+$" -and $fileVivo2 -match "^tick=\d+$" -and $fileVivo -ne $fileVivo2) "il segnale di vita avanza col tick ('$fileVivo', poi '$fileVivo2')"
+
+Compose stop webapi 2>&1 | Out-Null
+Salute
+Controlla ($saluteCodice -eq 1 -and $saluteRiga -match "accesso (SPENTO|GIU)" -and $saluteRiga -match "gioco ok") "web API ferma: salute.ps1 lo dice e esce con 1"
+Compose start webapi 2>&1 | Out-Null
+
+# Un processo congelato: per Docker e ancora acceso, ma non e "running".
+& docker pause "$(Compose ps -q gameserver)" 2>&1 | Out-Null
+Salute
+Controlla ($saluteCodice -eq 1 -and $saluteRiga -match "gioco GIU \(container paused\)") "game server congelato: salute.ps1 lo dice e esce con 1"
+& docker unpause "$(Compose ps -q gameserver)" 2>&1 | Out-Null
+
+Compose stop backup 2>&1 | Out-Null
+Salute
+Controlla ($saluteCodice -eq 1 -and $saluteRiga -match "backup SPENTO") "servizio di backup fermo: salute.ps1 lo dice"
+Compose start backup 2>&1 | Out-Null
+
+$sano = $false
+$deadline = (Get-Date).AddSeconds(90)
+while ((Get-Date) -lt $deadline) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\tools\salute.ps1" 2>&1 | Out-Null
+    if ($LASTEXITCODE -eq 0) { $sano = $true; break }
+    Start-Sleep -Seconds 5
+}
+Salute
+Controlla $sano "rimesso tutto a posto: di nuovo sano"
 
 Write-Output "=== primo spegnimento"
 $c = Lancia "casa-stop.ps1"
