@@ -53,6 +53,7 @@ function Esci([int]$codice) {
     Remove-Item $envFile -Force -ErrorAction SilentlyContinue
     Remove-Item $backupDir -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item $lucchetto -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $env:TEMP "precursori-prove-resoconto.txt.copia") -Force -ErrorAction SilentlyContinue
     Write-Output ""
     if ($codice -eq 0) { Write-Output "PROVE SUPERATE (stack in Docker)" } else { Write-Output "PROVE FALLITE (stack in Docker, codice $codice)" }
     Write-Output "Per tornare a giocare: & C:\precursori\tools\run.ps1"
@@ -166,6 +167,11 @@ Write-Output "--- persistenza attraverso un riavvio del container del game serve
 Push-Location "$root\tools\loadtest"
 & dotnet run -c Release --no-build -- regole prepara
 $preparato = $LASTEXITCODE
+# La verifica cancella il resoconto dopo averlo letto, e qui serve due volte
+# (dopo il riavvio e dopo il ripristino): se ne tiene una copia.
+$resoconto      = Join-Path $env:TEMP "precursori-prove-resoconto.txt"
+$resocontoCopia = "$resoconto.copia"
+if (Test-Path $resoconto) { Copy-Item $resoconto $resocontoCopia -Force }
 Pop-Location
 
 if ($preparato -ne 0) {
@@ -258,6 +264,7 @@ if (-not $backupOk) {
 
         if ($preparato -eq 0) {
             Push-Location "$root\tools\loadtest"
+            if (Test-Path $resocontoCopia) { Copy-Item $resocontoCopia $resoconto -Force }
             & dotnet run -c Release --no-build -- regole verifica
             $verificato = $LASTEXITCODE
             Pop-Location
