@@ -92,6 +92,17 @@ sviluppo`, il messaggio dice cosa manca.
 I container ripartono da soli dopo un crash o un riavvio della macchina
 (`restart: unless-stopped`).
 
+Game server e web API hanno un controllo di salute: in `docker compose ps`
+compaiono come `healthy` o `unhealthy`. Il game server è sano se il tick gira
+(ogni 5 secondi riscrive un segnale di vita, `/tmp/precursori-vivo` nel
+container); la web API se `/health` risponde. Attenzione: Docker riavvia un
+container **morto**, non uno `unhealthy`. Un server bloccato ma vivo resta
+lì finché qualcuno non lo riavvia a mano:
+
+```bash
+docker compose --env-file .env restart gameserver
+```
+
 ### 5. Aprire le porte
 
 Solo queste due, nient'altro:
@@ -221,6 +232,17 @@ Ferma i container e lascia i volumi: alla prossima accensione il mondo e gli
 account sono quelli di prima. **Mai `docker compose down -v`**: cancella il
 mondo. Allo spegnimento il server salva il mondo (S4): si perdono al massimo
 gli ultimi secondi solo se il PC si spegne di colpo.
+
+Sta bene? Una riga, con gioco, accesso e ultimo backup:
+
+```
+& C:\precursori\tools\salute.ps1
+```
+
+Per esempio `SALUTE OK: gioco ok (tick 1338), accesso ok, ultimo backup 3 h fa (12K)`.
+Se qualcosa non va la riga comincia con `SALUTE: n PROBLEMI` e dice cosa
+(`gioco BLOCCATO` vuol dire acceso ma col tick fermo: riavviarlo), ed esce con
+codice 1, così si può usare anche da un'attività pianificata.
 
 Da sapere:
 
