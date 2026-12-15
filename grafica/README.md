@@ -113,6 +113,11 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   `blender -b --python lupo.py -- C:\precursori\asset-esterni\unity\ProvaStile\Generati\Animali [cartella foto] --eco=vagante`;
   escono `eco_<tipo>.fbx`. Li legge `EchiBuilder.cs` (prefab Echo, Wanderer, Devourer, Herald); foto e controlli
   in `EchiScreenshot.cs` (`-prefisso`).
+- Effetti (G9): non sono script di Blender ma particelle di Unity fatte da codice, senza asset. Il primo è
+  `Script/Fx/EcoFumo.cs` (G9a): il fumo viola che si stacca dagli Echi veri e la loro dissolvenza quando il
+  server li toglie da vicino. Materiale `Sprites/Default` (sempre nella build) con una nuvoletta 64x64 fatta da
+  codice. Fuori dal gioco le particelle si vedono con `ParticleSystem.Simulate` prima della foto
+  (`EchiScreenshot`, foto `-fumo`, `-fumo-sera`, `-dissolvenza-1..3`).
 - `catalogo_vestiti.py`, `render_veloce.py`, `render_modello.py`, `conta.py` — foto e conteggi per controllare.
 - `polyhaven-scarica.sh`, `stoffe-scarica.sh` — cosa è stato scaricato e da dove (rifarli scarica di nuovo).
 
@@ -182,3 +187,8 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   acceso. Va messo `RealtimeEmissive`, come in `StruttureBuilder` e `CustodeBuilder` (`EchiBuilder`, G17c).
 - Le crepe degli Echi fatte coi bordi delle celle di Voronoi: senza spezzarle con un rumore che le storce
   (`Mix` del vettore, 0,16) e le spegne a chiazze, la rete fine sembra un nido d'ape o la pelle di una giraffa.
+- Un sistema di particelle aggiunto da codice parte da solo: va fermato subito (`Stop` con `StopEmittingAndClear`)
+  prima di cambiarne durata e moduli, e fatto partire dopo solo in gioco. Le tre velocità di
+  `velocityOverLifetime` vanno date nello stesso modo (tutte due costanti), se no Unity si lamenta. Il renderer
+  delle particelle conta fra i `Renderer` del modello: i controlli su tinte e materiali del corpo lo devono
+  saltare (G9a). Le nuvolette tagliate dal terreno fanno una riga dritta (niente particelle morbide in URP qui).
