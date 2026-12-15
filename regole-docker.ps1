@@ -172,7 +172,11 @@ Write-Output "--- apertura al pubblico: col segreto di sviluppo il container non
 # Staccato e guardato dopo un po': se per errore partisse, un "run" in primo
 # piano resterebbe appeso per sempre.
 $nome = "$progetto-apertura"
-Compose run -d --no-deps --name $nome -e "Auth__Secret=CAMBIAMI-segreto-di-sviluppo" gameserver 2>&1 | Out-Null
+# Senza docker-compose.prove.yml: e lo stack vero, col controllo acceso e senza
+# il segno di prova, a doversi rifiutare. Con l'aggiunta il controllo e spento
+# e il container partirebbe.
+& docker compose -p $progetto -f "$prod\docker-compose.yml" --env-file $envFile `
+    run -d --no-deps --name $nome -e "Auth__Secret=CAMBIAMI-segreto-di-sviluppo" gameserver 2>&1 | Out-Null
 Start-Sleep -Seconds 15
 $stato = (& docker inspect -f "{{.State.Running}} {{.State.ExitCode}}" $nome 2>&1) -join " "
 & docker logs $nome 2>&1 | Select-String "ProductionChecks" | Select-Object -First 1 |
