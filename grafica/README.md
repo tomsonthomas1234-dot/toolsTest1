@@ -118,6 +118,13 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   server li toglie da vicino. Materiale `Sprites/Default` (sempre nella build) con una nuvoletta 64x64 fatta da
   codice. Fuori dal gioco le particelle si vedono con `ParticleSystem.Simulate` prima della foto
   (`EchiScreenshot`, foto `-fumo`, `-fumo-sera`, `-dissolvenza-1..3`).
+  Il secondo è `Script/Fx/ColpoFx.cs` (G9b): i colpi a segno. Dove `EntityView` fa uscire il numero del
+  danno, un soffio di polvere e qualche scheggia escono dal bersaglio dal lato della camera, col colore della
+  sua materia (carne: polvere di terra; Radicati e abitanti: legno; Custode: pietra; Echi: viola e pietra nera).
+  Due soli sistemi per tutto il gioco, a cui ogni colpo aggiunge particelle con `Emit` (tetto 300 ciascuno);
+  la polvere usa la nuvoletta di `EcoFumo`, la scheggia è un triangolo 32x32 fatto da codice. I colori si
+  scuriscono con la luce dell'ambiente (`ColpoFx.Luce`), perché il materiale non prende luce. Foto e controlli
+  in `ColpiScreenshot.cs` (`-prefisso`, `-prima` per le foto senza particelle).
 - `catalogo_vestiti.py`, `render_veloce.py`, `render_modello.py`, `conta.py` — foto e conteggi per controllare.
 - `polyhaven-scarica.sh`, `stoffe-scarica.sh` — cosa è stato scaricato e da dove (rifarli scarica di nuovo).
 
@@ -192,3 +199,7 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   `velocityOverLifetime` vanno date nello stesso modo (tutte due costanti), se no Unity si lamenta. Il renderer
   delle particelle conta fra i `Renderer` del modello: i controlli su tinte e materiali del corpo lo devono
   saltare (G9a). Le nuvolette tagliate dal terreno fanno una riga dritta (niente particelle morbide in URP qui).
+- Fuori dal gioco un sistema fermo ignora `Emit`, e dopo un `Simulate` può restare fermo: `ColpoFx` lo
+  riaccende (`Play`) prima di ogni colpo. Il materiale `Sprites/Default` non prende luce: di sera una polvere
+  chiara brilla da sola, va scurita a mano (G9b). Fuori dal gioco `AudioManager` non si crea (usa
+  `DontDestroyOnLoad`): lo script delle foto lo spegne come all'uscita.
