@@ -119,6 +119,14 @@ if (-not $buildOk) { Write-Output "  PROVE NON COMPILATE: annullo."; Esci 1 }
 
 Ferma-Tutto
 
+# Senza Docker non c'e Postgres ne MinIO: le prove fallirebbero tutte, una per
+# una, per un motivo solo. Meglio dirlo subito e dire come si rimedia.
+& docker info --format "{{.ServerVersion}}" 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    Write-Output "  Docker non risponde: lancia tools\docker-sblocca.ps1 e riprova. Annullo."
+    Esci 1
+}
+
 # Mondo di prova azzerato a ogni giro.
 #
 # Senza, le prove ereditano le strutture di quelle precedenti e smettono di

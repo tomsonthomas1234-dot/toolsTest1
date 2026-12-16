@@ -77,7 +77,7 @@ if (-not (Test-Path $envFile)) {
 
 & docker info --format "{{.ServerVersion}}" 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) {
-    Write-Output "Docker non risponde: accendi Docker Desktop e riprova. Non accendo niente."
+    Write-Output "Docker non risponde: lancia tools\docker-sblocca.ps1 e riprova. Non accendo niente."
     exit 1
 }
 
