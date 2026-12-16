@@ -15,6 +15,7 @@ ogni volta, e "consenti sempre" non serve a niente.
 | `casa-stop.ps1` | lo spegne, lasciando mondo e account nei volumi (mai `down -v`) |
 | `salute.ps1` | dice in una riga se lo stack di casa sta bene: gioco (tick che gira), accesso, ultimo backup; esce con 1 se qualcosa non va. Non accende né riavvia niente |
 | `client-windows.ps1` | con Unity chiuso, la build Windows del client in `client-unity/PersecutoriCLient/Build/Windows` (con `server.txt` su 127.0.0.1, per `run.ps1`) e lo zip da mandare agli amici in `distribuzione/Precursori-windows.zip`, con un `LEGGIMI.txt` e un `server.txt` che punta al nome DuckDNS di `produzione/.env` (`DUCKDNS_DOMINIO`), se c è. L indirizzo si cambia poi in `server.txt` accanto a `Precursori.exe`, senza rifare la build |
+| `docker-sblocca.ps1` | quando Docker Desktop non parte ("Inference manager ... dockerInference: The file cannot be accessed by the system"): lo chiude, sposta da parte `%LOCALAPPDATA%\Docker\run` e `docker-secrets-engine` (rinominate `.bloccato-<data-ora>`, niente cancellato), lo riaccende, aspetta fino a 3 minuti e riaccende i container di sviluppo; se Docker risponde già riaccende solo i container. Mai reset né volumi toccati. Va lanciato da un PowerShell normale: dalla shell dell'app di Claude le cartelle rinominate le vedrebbe solo l'app |
 | `ship.ps1` | committa e pusha i repository che hanno modifiche **e** un messaggio pronto in `msg/` |
 
 `ship.ps1` legge i messaggi da `msg/<repo>.txt` e cancella il file a commit

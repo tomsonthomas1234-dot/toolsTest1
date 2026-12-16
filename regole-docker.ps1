@@ -99,6 +99,13 @@ function Aspetta-WebApi {
 }
 
 # ---- prima di accendere ----------------------------------------------------
+& docker info --format "{{.ServerVersion}}" 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    Write-Output "Docker non risponde: lancia tools\docker-sblocca.ps1 e riprova. Non accendo niente."
+    Remove-Item $lucchetto -Force -ErrorAction SilentlyContinue
+    exit 1
+}
+
 Write-Output "=== controllo: senza .env lo stack si rifiuta di partire"
 $vuoto = Join-Path $env:TEMP "precursori-prove-docker-vuoto.env"
 Set-Content -Path $vuoto -Value "" -Encoding ascii
