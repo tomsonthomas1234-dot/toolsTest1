@@ -95,9 +95,14 @@ I container ripartono da soli dopo un crash o un riavvio della macchina
 Game server e web API hanno un controllo di salute: in `docker compose ps`
 compaiono come `healthy` o `unhealthy`. Il game server è sano se il tick gira
 (ogni 5 secondi riscrive un segnale di vita, `/tmp/precursori-vivo` nel
-container); la web API se `/health` risponde. Attenzione: Docker riavvia un
-container **morto**, non uno `unhealthy`. Un server bloccato ma vivo resta
-lì finché qualcuno non lo riavvia a mano:
+container); la web API se `/health` risponde. Docker riavvia un container
+**morto**, non uno `unhealthy`: per questo il game server, se il tick resta
+fermo per un minuto, esce da solo (nel log `[SALUTE] il tick e' fermo da N s
+... esco`) e Docker lo riaccende dall'ultimo salvataggio. Si perde quello che
+è successo dopo l'ultimo salvataggio (pochi secondi prima del blocco). Il
+minuto si cambia con `Server__RiavvioTickFermoS` (0 lo spegne). La web API
+bloccata invece resta lì finché qualcuno non la riavvia a mano; a mano si
+può riavviare anche il game server:
 
 ```bash
 docker compose --env-file .env restart gameserver
@@ -252,7 +257,8 @@ Sta bene? Una riga, con gioco, accesso e ultimo backup:
 
 Per esempio `SALUTE OK: gioco ok (tick 1338), accesso ok, ultimo backup 3 h fa (12K)`.
 Se qualcosa non va la riga comincia con `SALUTE: n PROBLEMI` e dice cosa
-(`gioco BLOCCATO` vuol dire acceso ma col tick fermo: riavviarlo), ed esce con
+(`gioco BLOCCATO` vuol dire acceso ma col tick fermo: entro un minuto esce e
+riparte da solo; se resta così, riavviarlo a mano), ed esce con
 codice 1, così si può usare anche da un'attività pianificata.
 
 Da sapere:

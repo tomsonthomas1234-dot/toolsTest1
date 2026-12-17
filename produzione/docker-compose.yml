@@ -104,8 +104,10 @@ services:
     # Controllo di salute (A4b): sano se il file del segnale di vita ha meno di
     # 30 secondi. Col tick bloccato il processo resta vivo e la porta aperta,
     # ma il file invecchia e il container diventa "unhealthy". Il caricamento
-    # del mondo all'avvio sta dentro start_period. Docker non lo riavvia da
-    # solo: salute.ps1 lo dice.
+    # del mondo all'avvio sta dentro start_period. Docker non riavvia un
+    # container "unhealthy": col tick fermo da un minuto e il server stesso a
+    # uscire (A4d, Server:RiavvioTickFermoS), e restart: unless-stopped lo
+    # riaccende dall'ultimo salvataggio. Nel frattempo salute.ps1 lo dice.
     healthcheck:
       test: ["CMD-SHELL", "f=/tmp/precursori-vivo; [ -f $$f ] && [ $$(( $$(date +%s) - $$(stat -c %Y $$f) )) -lt 30 ]"]
       interval: 15s

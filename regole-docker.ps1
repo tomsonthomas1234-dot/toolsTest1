@@ -214,6 +214,57 @@ if ($preparato -eq 0) {
     else { Write-Output "  OK: lo zaino, la posizione e l'orda hanno superato il riavvio del container" }
 }
 
+# ---- il server bloccato riparte da solo (A4d) -------------------------------
+# Il tick si blocca apposta ("bloccatick", solo col segno di prova): il thread
+# del tick dorme come in un ciclo infinito, il processo resta vivo. Entro un
+# minuto (piu i 5 s del segnale di vita) il server deve uscire da solo, Docker
+# riaccenderlo (restart: unless-stopped) e il container tornare sano.
+Write-Output ""
+Write-Output "--- il server col tick bloccato esce da solo e Docker lo riaccende"
+$idGs = "$(Compose ps -q gameserver)".Trim()
+$riavviPrima = [int]"$(& docker inspect -f '{{.RestartCount}}' $idGs 2>$null)".Trim()
+$udpPrima = @(Compose logs --no-color gameserver 2>&1 | Select-String "UDP started on port").Count
+$daBlocco = Get-Date
+Push-Location "$root\tools\loadtest"
+& dotnet run -c Release --no-build -- admin "bloccatick 240" | Out-Null
+Pop-Location
+
+$bloccato = @(Compose logs --no-color gameserver 2>&1 | Select-String "blocco il tick per 240 s").Count -gt 0
+if (-not $bloccato) {
+    Write-Output "  FALLITA: il comando bloccatick non e arrivato al server"; $esito = 1
+} else {
+    # Fino a 3 minuti: 60 s di blocco, 5 s del segnale, la riaccensione e il
+    # caricamento del mondo.
+    $uscito = $false; $ripartito = $false; $riavvi = $riavviPrima
+    $deadline = (Get-Date).AddSeconds(180)
+    while ((Get-Date) -lt $deadline) {
+        $righe = Compose logs --no-color gameserver 2>&1
+        $uscito = @($righe | Select-String "il tick e' fermo da \d+ s \(tick \d+\): esco").Count -gt 0
+        $riavvi = [int]"$(& docker inspect -f '{{.RestartCount}}' $idGs 2>$null)".Trim()
+        $ripartito = @($righe | Select-String "UDP started on port").Count -gt $udpPrima
+        if ($uscito -and $riavvi -gt $riavviPrima -and $ripartito) { break }
+        Start-Sleep -Seconds 2
+    }
+    $dopo = [int]((Get-Date) - $daBlocco).TotalSeconds
+    if (-not $uscito) {
+        Write-Output "  FALLITA: dopo $dopo s il server non ha scritto di uscire col tick fermo"; $esito = 1
+    } elseif ($riavvi -le $riavviPrima -or -not $ripartito) {
+        Write-Output "  FALLITA: il server e uscito ma Docker non l'ha riacceso (riavvii $riavviPrima -> $riavvi)"; $esito = 1
+    } else {
+        Write-Output "  OK: uscito da solo e riacceso da Docker in $dopo s (riavvii $riavviPrima -> $riavvi)"
+        # Il controllo di salute riparte da "starting": deve tornare sano.
+        $salute = ""
+        $deadline = (Get-Date).AddSeconds(150)
+        while ((Get-Date) -lt $deadline) {
+            $salute = "$(& docker inspect -f '{{.State.Health.Status}}' $idGs 2>$null)".Trim()
+            if ($salute -eq "healthy") { break }
+            Start-Sleep -Seconds 3
+        }
+        if ($salute -eq "healthy") { Write-Output "  OK: dopo la riaccensione il container e di nuovo sano" }
+        else { Write-Output "  FALLITA: dopo la riaccensione il container e '$salute'"; $esito = 1 }
+    }
+}
+
 # ---- backup e ripristino su uno stack buttato via --------------------------
 Write-Output ""
 Write-Output "--- backup: si butta via tutto (volumi compresi) e si ripristina dal backup"
