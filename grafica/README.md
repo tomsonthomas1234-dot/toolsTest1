@@ -131,6 +131,14 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   terra che salta in su sopra le piante dell'orto; carcasse, pelli e bestiame niente. Usa i due sistemi di
   `ColpoFx` (`ColpoFx.Soffio`, materia nuova `Terra`), quindi niente sistemi in più. Foto e controlli in
   `RaccoltaScreenshot.cs` (`-prefisso`, `-prima`).
+  Poi `Script/Fx/BaglioreFx.cs` (G9d3): il bagliore dei cristalli. Sulle vene piene (`VenaCristalloFx`) e
+  sull'Affioramento (`AffioramentoFx`) un sistema di scintille per cristallo, fermo appena creato e acceso solo
+  in gioco: puntini del colore del grado che salgono piano dalle punte (2,5, 4,5 e 7 al secondo per Comune,
+  Raro, Epico, tetto 30 per vena); sull'Affioramento anche un anello di scintille sul bordo della zona di
+  cattura. La luce del cristallo respira (fra 0,75 e 1,1, ogni cristallo col suo passo) e oltre 60 m (160
+  l'Affioramento) scintille e luce si fermano. Le punte piene e l'Affioramento hanno una luce propria
+  (`_EMISSION` con `RealtimeEmissive`), tenuta bassa. Le scintille sono luce: non si scuriscono di sera. La
+  scintilla e' una texture 32x32 fatta da codice. Foto e controlli in `BaglioreScreenshot.cs` (`-prefisso`).
 - `catalogo_vestiti.py`, `render_veloce.py`, `render_modello.py`, `conta.py` — foto e conteggi per controllare.
 - `polyhaven-scarica.sh`, `stoffe-scarica.sh` — cosa è stato scaricato e da dove (rifarli scarica di nuovo).
 
@@ -212,3 +220,9 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
 - Un soffio che nasce dentro i limiti di una roccia resta nascosto nella roccia, e uno a raso terra nell'orto
   resta fra i cavoli: il punto va messo appena fuori dalla superficie, verso la camera, o sopra le piante (G9c).
   Su un albero i limiti dei renderer comprendono la chioma: il raggio del tronco si prende dal collider.
+- Una luce propria forte (emissione al 45% del colore) su un materiale Lit chiaro lo sbianca: i cristalli
+  diventano pastello e perdono il colore del grado. Al 20-22% brillano di sera e restano colorati (G9d3).
+  Le scintille piccole (sotto 0,1 m) a dieci metri non si vedono: servono 0,1-0,2 m.
+- I gradi dei cristalli partono da 1 (`Grade.Common = 1`, come `CrystalType`): una tabella per grado
+  indicizzata da 0 sbaglia di uno (G9d3, preso dai controlli).
+- Le classi dell'editor stanno in un altro assembly: quello che serve alle foto va `public`, `internal` non basta.
