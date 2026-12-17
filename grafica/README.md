@@ -125,6 +125,12 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   la polvere usa la nuvoletta di `EcoFumo`, la scheggia è un triangolo 32x32 fatto da codice. I colori si
   scuriscono con la luce dell'ambiente (`ColpoFx.Luce`), perché il materiale non prende luce. Foto e controlli
   in `ColpiScreenshot.cs` (`-prefisso`, `-prima` per le foto senza particelle).
+  Il terzo è `Script/Fx/RaccoltaFx.cs` (G9c): raccogliere. Quando il server dice che un nodo ha meno di prima
+  (o un orto meno raccolti pronti), `EntityView` chiama `RaccoltaFx.Colpo`: schegge di legno dal tronco a 1,1 m
+  (dal ceppo all'ultimo colpo), frammenti di pietra appena fuori dalla roccia (pietre, filoni, vene di cristallo),
+  terra che salta in su sopra le piante dell'orto; carcasse, pelli e bestiame niente. Usa i due sistemi di
+  `ColpoFx` (`ColpoFx.Soffio`, materia nuova `Terra`), quindi niente sistemi in più. Foto e controlli in
+  `RaccoltaScreenshot.cs` (`-prefisso`, `-prima`).
 - `catalogo_vestiti.py`, `render_veloce.py`, `render_modello.py`, `conta.py` — foto e conteggi per controllare.
 - `polyhaven-scarica.sh`, `stoffe-scarica.sh` — cosa è stato scaricato e da dove (rifarli scarica di nuovo).
 
@@ -203,3 +209,6 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   riaccende (`Play`) prima di ogni colpo. Il materiale `Sprites/Default` non prende luce: di sera una polvere
   chiara brilla da sola, va scurita a mano (G9b). Fuori dal gioco `AudioManager` non si crea (usa
   `DontDestroyOnLoad`): lo script delle foto lo spegne come all'uscita.
+- Un soffio che nasce dentro i limiti di una roccia resta nascosto nella roccia, e uno a raso terra nell'orto
+  resta fra i cavoli: il punto va messo appena fuori dalla superficie, verso la camera, o sopra le piante (G9c).
+  Su un albero i limiti dei renderer comprendono la chioma: il raggio del tronco si prende dal collider.
