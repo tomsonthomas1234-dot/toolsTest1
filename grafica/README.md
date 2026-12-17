@@ -125,6 +125,14 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   la polvere usa la nuvoletta di `EcoFumo`, la scheggia è un triangolo 32x32 fatto da codice. I colori si
   scuriscono con la luce dell'ambiente (`ColpoFx.Luce`), perché il materiale non prende luce. Foto e controlli
   in `ColpiScreenshot.cs` (`-prefisso`, `-prima` per le foto senza particelle).
+  Il terzo è `Script/Fx/FuocoFx.cs` (G9d1): il fuoco di fornace e falò. `EntityView.ApplyBuilding` lo accende
+  una volta sola sul modello vero (il cubo di riserva no): dal camino della fornace (1,3 m) e sopra il falò
+  sale fumo grigio che il vento porta un po' di lato (un vento unico per tutto il mondo), ogni tanto una
+  scintilla; sul falò anche fiammelle basse; una luce puntiforme arancio senza ombre che trema (due rumori di
+  Perlin), sulla fornace davanti alla bocca (+Z del modello), sul falò sopra le braci. Il server non dice se un
+  fuoco è acceso: brucia sempre, come la brace del modello. Oltre 60 m dalla camera emissione e luce si fermano.
+  Tre sistemi per fuoco (due sulla fornace), materiale e nuvoletta di `EcoFumo`, il fumo scurito con
+  `ColpoFx.Luce`. Foto e controlli in `FuocoScreenshot.cs` (`-prefisso`, `-prima`).
 - `catalogo_vestiti.py`, `render_veloce.py`, `render_modello.py`, `conta.py` — foto e conteggi per controllare.
 - `polyhaven-scarica.sh`, `stoffe-scarica.sh` — cosa è stato scaricato e da dove (rifarli scarica di nuovo).
 
@@ -203,3 +211,6 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   riaccende (`Play`) prima di ogni colpo. Il materiale `Sprites/Default` non prende luce: di sera una polvere
   chiara brilla da sola, va scurita a mano (G9b). Fuori dal gioco `AudioManager` non si crea (usa
   `DontDestroyOnLoad`): lo script delle foto lo spegne come all'uscita.
+- In un `MonoBehaviour` una proprietà e un metodo non possono avere lo stesso nome (`Fumo` la proprietà,
+  `Fumo(...)` la ricetta): C# non lo compila (CS0102). In `FuocoFx` le ricette si chiamano `RicettaFumo` e
+  simili (G9d1). La bocca della fornace di `strutture.py` (-Y in Blender) in Unity guarda +Z del prefab.
