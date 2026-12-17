@@ -147,6 +147,14 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   l'Affioramento) scintille e luce si fermano. Le punte piene e l'Affioramento hanno una luce propria
   (`_EMISSION` con `RealtimeEmissive`), tenuta bassa. Le scintille sono luce: non si scuriscono di sera. La
   scintilla e' una texture 32x32 fatta da codice. Foto e controlli in `BaglioreScreenshot.cs` (`-prefisso`).
+  Le abilità (G9e) stanno in `Script/Fx/AbilityFx.cs`: le nove forme di A14r4b/c (arco, cerchio, area,
+  linea, scia, lampo, dritta, punto, alleato) sono ora scintille del colore dell'abilità, nate lungo la forma
+  e mosse come lei (in fuori sull'anello che si allarga, verso il petto nel lampo, avanti sulla linea,
+  ferme e un po' su nella scia, in su su aree e punti); la linea di prima resta sotto, al 45% e più sottile,
+  come guida. Un sistema per pezzo, figlio del pezzo e nel suo spazio (segue chi la usa), solo `Emit`, tetto
+  `MaxScintille` (100) a pezzo; scintilla tonda 32x32 fatta da codice, non scurita di sera. Fuori dal gioco
+  `AbilityFxPezzo.Avanza` le porta avanti con `Simulate`. Foto e controlli in `AbilitaFxScreenshot.cs`
+  (`-prefisso`, foto `sera-*`).
 - `catalogo_vestiti.py`, `render_veloce.py`, `render_modello.py`, `conta.py` — foto e conteggi per controllare.
 - `polyhaven-scarica.sh`, `stoffe-scarica.sh` — cosa è stato scaricato e da dove (rifarli scarica di nuovo).
 
@@ -237,3 +245,8 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
 - I gradi dei cristalli partono da 1 (`Grade.Common = 1`, come `CrystalType`): una tabella per grado
   indicizzata da 0 sbaglia di uno (G9d3, preso dai controlli).
 - Le classi dell'editor stanno in un altro assembly: quello che serve alle foto va `public`, `internal` non basta.
+- Un sistema di particelle figlio di un pezzo che cambia scala (gli anelli che si allargano) con
+  `scalingMode = Local` non prende la scala del padre: le particelle si muovono con la loro velocità e non
+  si deformano (G9e). Nelle foto fatte dall'alto un `Plane` col materiale di base lucido riflette il sole e
+  sembra bianco: materiale URP Lit con `_BaseColor` e `_Smoothness` 0; e la prima foto di una scena
+  appena fatta esce slavata anche dopo un `Render` a vuoto: la si fa due volte (`AbilitaFxScreenshot`).
