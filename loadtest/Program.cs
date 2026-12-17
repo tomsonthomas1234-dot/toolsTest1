@@ -344,6 +344,16 @@ if (modoRegole)
     if (!Regole.TogliVillaggi(tokens[1], host, port)) falliti++;
     // E senza i covi dei Radicati (A9m).
     if (!Regole.TogliCovi(tokens[1], host, port)) falliti++;
+    // Per cercare un guasto si puo' far girare solo qualche prova, coi nomi
+    // separati da virgole in PRECURSORI_PROVE (P13): per esempio
+    // $env:PRECURSORI_PROVE = "santuario". Vuota, girano tutte come sempre.
+    var solo = (Environment.GetEnvironmentVariable("PRECURSORI_PROVE") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    if (solo.Length > 0)
+    {
+        prove = prove.Where(p => solo.Contains(p.Nome)).ToArray();
+        Console.WriteLine($"solo le prove in PRECURSORI_PROVE: {string.Join(", ", prove.Select(p => p.Nome))}");
+    }
     foreach (var (nome, esegui) in prove)
     {
         Console.WriteLine();

@@ -7118,24 +7118,58 @@ static class Regole
     /// Il Custode indebolito d'ufficio a 1 di vita, e la sonda lo finisce a
     /// pugni: gli si mette addosso, cosi' e' lui il piu' vicino a portata e non
     /// una sonda dell'altra fazione. Vero se e' morto.
+    ///
+    /// P13: in Docker falliva quasi sempre, senza riprodursi a comando. Il
+    /// pugno prende il piu' vicino a portata e i giocatori nemici vengono
+    /// prima a pari distanza: le altre sonde, entrate camminando verso il
+    /// centro, potevano stare addosso al Custode. Ora si spostano prima a
+    /// cinque metri, sempre dentro il santuario (il Custode si ferma a 2,5 m
+    /// da chi insegue, fuori dal metro e mezzo del pugno), e la sonda ha
+    /// quindici secondi invece di otto. Se non basta, il diario dice perche'.
     /// </summary>
-    static bool BattiIlCustode(Sonda s)
+    static bool BattiIlCustode(Sonda s, Sonda[] ps)
     {
-        StatoCustode(s, "vita 1");
-        var fine = DateTime.UtcNow.AddSeconds(8);
+        // Il diario dei tentativi si stampa solo se non ce la fa (P13): in
+        // Docker falliva senza dire perche'.
+        var diario = new List<string>();
+        bool Fallita(string perche)
+        {
+            Console.WriteLine($"  il Custode non cade: {perche}");
+            foreach (var r in diario) Console.WriteLine("    " + r);
+            Aggiorna(ps);
+            var vicine = ps.Where(p => p != s && Dist(p.X, p.Z, s.X, s.Z) < 3f)
+                           .Select(p => $"sonda {Array.IndexOf(ps, p)} a {Dist(p.X, p.Z, s.X, s.Z):F2} m");
+            Console.WriteLine($"    la sonda a ({s.X:F2}, {s.Z:F2}); vicine entro 3 m: {string.Join(", ", vicine.DefaultIfEmpty("nessuna"))}");
+            return false;
+        }
+
+        // Le altre da parte, verso l'ingresso ma dentro il cerchio.
+        float discosto = CentroXZ - 3.5f;
+        foreach (var p in ps.Where(p => p != s))
+            p.Admin($"tp {discosto.ToString(Inv)} {discosto.ToString(Inv)}");
+        Aggiorna(ps);
+
+        diario.Add($"vita 1: {Sonda.Descrivi(StatoCustode(s, "vita 1"))}");
+        var fine = DateTime.UtcNow.AddSeconds(15);
         while (DateTime.UtcNow < fine)
         {
             var st = StatoCustode(s);
             if (st.GetValueOrDefault("stato") == "assente") return true;
             if (!float.TryParse(st.GetValueOrDefault("x"), System.Globalization.NumberStyles.Float, Inv, out var kx) ||
                 !float.TryParse(st.GetValueOrDefault("z"), System.Globalization.NumberStyles.Float, Inv, out var kz))
-                return false;
+                return Fallita($"lo stato del Custode non e' arrivato ({st.Count} voci)");
             s.Admin("aterra rialza");
             s.Admin($"tp {kx.ToString(Inv)} {kz.ToString(Inv)}");
             s.Attendi(() => false, 0.2);
+            diario.Add($"custode {st.GetValueOrDefault("stato")} vita {st.GetValueOrDefault("vita")} a ({kx:F2}, {kz:F2}), " +
+                       $"a caccia {st.GetValueOrDefault("a caccia")}, carica {st.GetValueOrDefault("carica")}; " +
+                       $"la sonda dopo il tp a ({s.X:F2}, {s.Z:F2}), {Dist(s.X, s.Z, kx, kz):F2} m");
             s.Colpisci(1.0);
         }
-        return StatoCustode(s).GetValueOrDefault("stato") == "assente";
+        var ultimo = StatoCustode(s);
+        if (ultimo.GetValueOrDefault("stato") == "assente") return true;
+        diario.Add($"alla fine: {Sonda.Descrivi(ultimo)}");
+        return Fallita("quindici secondi di pugni");
     }
 
     /// Il santuario riposa, per quasi i secondi attesi (B4: un'ora, mezz'ora,
@@ -7278,7 +7312,7 @@ static class Regole
 
             // --- le sonde lo battono: indebolito d'ufficio, il capo lo finisce a
             // pugni. Si apre la finestra per offrire.
-            bool battuto = BattiIlCustode(capo);
+            bool battuto = BattiIlCustode(capo, ps);
             var finestra = capo.StatoSantuario();
             Console.WriteLine($"  Custode battuto a pugni={battuto}; santuario {finestra.GetValueOrDefault("stato")}, " +
                               $"offerte per {finestra.GetValueOrDefault("offerte")} s");
