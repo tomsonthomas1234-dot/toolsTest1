@@ -114,6 +114,55 @@ static class ProvaSpegnimento
         return uscito;
     }
 
+    // In Docker (S4b) a spegnere e' `docker compose stop`, cioe' il SIGTERM al
+    // server, e lo manda regole-docker.ps1: la sonda non vede il processo. Si
+    // parlano con due file: "pronto" quando il legno e' dato, "fine" quando il
+    // container e' fermo.
+    public static readonly string Pronto =
+        Path.Combine(Path.GetTempPath(), "precursori-spegnimento-pronto.txt");
+    public static readonly string Fine =
+        Path.Combine(Path.GetTempPath(), "precursori-spegnimento-fine.txt");
+
+    /// <summary>
+    /// Prepara in Docker: zaino vuoto, legno che cambia a ogni giro, poi dice
+    /// "pronto" e resta collegata finche' lo script non ha fermato il container
+    /// (al massimo 90 s). Chi sta giocando quando si spegne e' il caso da provare.
+    /// </summary>
+    public static bool PreparaDocker(string token, string host, int port)
+    {
+        File.Delete(Atteso);
+        File.Delete(Pronto);
+        File.Delete(Fine);
+
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+
+        s.Admin("clearinv");
+        if (!s.Attendi(() => s.Quanti(ItemType.Wood) == 0, 10))
+        {
+            Console.WriteLine("  FALLITA: non sono riuscito a svuotare lo zaino");
+            return false;
+        }
+
+        int legno = 11 + (int)(DateTime.UtcNow.Ticks / TimeSpan.TicksPerSecond % 80);
+        s.Admin($"give Wood {legno}");
+        if (!s.Attendi(() => s.Quanti(ItemType.Wood) == legno, 10))
+        {
+            Console.WriteLine($"  FALLITA in preparazione: legno {s.Quanti(ItemType.Wood)}, atteso {legno}");
+            return false;
+        }
+        File.WriteAllText(Atteso, legno.ToString(Inv));
+        File.WriteAllText(Pronto, legno.ToString(Inv));
+        Console.WriteLine($"  legno {legno} dato, la sonda resta dentro mentre si ferma il container");
+
+        // Si resta collegati (Attendi tiene vivo il collegamento) finche' lo
+        // script non scrive "fine".
+        bool finito = s.Attendi(() => File.Exists(Fine), 90);
+        File.Delete(Fine);
+        if (!finito) Console.WriteLine("  FALLITA: lo script non ha detto di aver fermato il container entro 90 s");
+        return finito;
+    }
+
     /// <summary>Verifica: rientra e trova il legno di prima dello spegnimento.</summary>
     public static bool Verifica(string token, string host, int port)
     {

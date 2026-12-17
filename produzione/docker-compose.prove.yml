@@ -34,3 +34,5 @@ services:
       Server__Admins__12: sonda0014
       Server__Admins__13: sonda0015
       Server__Admins__14: sonda0004
+      # sonda0016: quella dello spegnimento (S4b), solo per darsi il legno.
+      Server__Admins__15: sonda0016
