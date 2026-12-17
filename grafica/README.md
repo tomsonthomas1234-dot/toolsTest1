@@ -139,6 +139,14 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   fuoco è acceso: brucia sempre, come la brace del modello. Oltre 60 m dalla camera emissione e luce si fermano.
   Tre sistemi per fuoco (due sulla fornace), materiale e nuvoletta di `EcoFumo`, il fumo scurito con
   `ColpoFx.Luce`. Foto e controlli in `FuocoScreenshot.cs` (`-prefisso`, `-prima`).
+  Poi `Script/Fx/BaglioreFx.cs` (G9d3): il bagliore dei cristalli. Sulle vene piene (`VenaCristalloFx`) e
+  sull'Affioramento (`AffioramentoFx`) un sistema di scintille per cristallo, fermo appena creato e acceso solo
+  in gioco: puntini del colore del grado che salgono piano dalle punte (2,5, 4,5 e 7 al secondo per Comune,
+  Raro, Epico, tetto 30 per vena); sull'Affioramento anche un anello di scintille sul bordo della zona di
+  cattura. La luce del cristallo respira (fra 0,75 e 1,1, ogni cristallo col suo passo) e oltre 60 m (160
+  l'Affioramento) scintille e luce si fermano. Le punte piene e l'Affioramento hanno una luce propria
+  (`_EMISSION` con `RealtimeEmissive`), tenuta bassa. Le scintille sono luce: non si scuriscono di sera. La
+  scintilla e' una texture 32x32 fatta da codice. Foto e controlli in `BaglioreScreenshot.cs` (`-prefisso`).
 - `catalogo_vestiti.py`, `render_veloce.py`, `render_modello.py`, `conta.py` — foto e conteggi per controllare.
 - `polyhaven-scarica.sh`, `stoffe-scarica.sh` — cosa è stato scaricato e da dove (rifarli scarica di nuovo).
 
@@ -223,3 +231,9 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
 - In un `MonoBehaviour` una proprietà e un metodo non possono avere lo stesso nome (`Fumo` la proprietà,
   `Fumo(...)` la ricetta): C# non lo compila (CS0102). In `FuocoFx` le ricette si chiamano `RicettaFumo` e
   simili (G9d1). La bocca della fornace di `strutture.py` (-Y in Blender) in Unity guarda +Z del prefab.
+- Una luce propria forte (emissione al 45% del colore) su un materiale Lit chiaro lo sbianca: i cristalli
+  diventano pastello e perdono il colore del grado. Al 20-22% brillano di sera e restano colorati (G9d3).
+  Le scintille piccole (sotto 0,1 m) a dieci metri non si vedono: servono 0,1-0,2 m.
+- I gradi dei cristalli partono da 1 (`Grade.Common = 1`, come `CrystalType`): una tabella per grado
+  indicizzata da 0 sbaglia di uno (G9d3, preso dai controlli).
+- Le classi dell'editor stanno in un altro assembly: quello che serve alle foto va `public`, `internal` non basta.
