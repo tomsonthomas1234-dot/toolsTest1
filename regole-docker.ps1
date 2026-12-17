@@ -283,6 +283,98 @@ if (-not $backupOk) {
     }
 }
 
+# ---- salvataggio allo spegnimento del container (S4b) ----------------------
+#
+# Come la prova del Ctrl+C in regole.ps1, ma come si spegne davvero in Docker:
+# `docker compose stop`, cioe' il SIGTERM al server, con una sonda ancora dentro
+# che ha appena avuto del legno. Il container deve uscire pulito dentro i 30 s
+# di stop_grace_period (non ucciso, codice 137), il legno deve esserci dopo
+# start, e il mondo ricaricato dev'essere proprio quello salvato allo
+# spegnimento (stesso tick nel log), non un salvataggio periodico.
+Write-Output ""
+Write-Output "--- salvataggio allo spegnimento del container (docker compose stop)"
+# Dopo il ripristino lo stack e gia su; se il ripristino e fallito puo essere
+# rimasto solo Postgres.
+Compose up -d 2>&1 | Out-Null
+if (-not (Aspetta-WebApi))   { Write-Output "  la web API non risponde"; Esci 1 }
+if (-not (Aspetta-Server 0)) { Write-Output "  il game server non e in ascolto"; Esci 1 }
+
+$pronto = Join-Path $env:TEMP "precursori-spegnimento-pronto.txt"
+$fine   = Join-Path $env:TEMP "precursori-spegnimento-fine.txt"
+Remove-Item $pronto, $fine -Force -ErrorAction SilentlyContinue
+$righeLog   = Compose logs --no-color gameserver 2>&1
+$udpPrima   = @($righeLog | Select-String "UDP started on port").Count
+$caricPrima = @($righeLog | Select-String "Loaded world snapshot tick=").Count
+
+# La sonda gira a parte: deve restare collegata mentre lo script ferma il
+# container, e parla con lo script con due file (vedi Spegnimento.cs).
+$sondaLog = "$log\regole-docker-spegnimento.txt"
+$sonda = Start-Process -FilePath "dotnet" -ArgumentList "run","-c","Release","--no-build","--","regole","spegnimento-docker" `
+    -WorkingDirectory "$root\tools\loadtest" -RedirectStandardOutput $sondaLog `
+    -RedirectStandardError "$sondaLog.err" -WindowStyle Hidden -PassThru
+# Senza tenere la maniglia, PowerShell perde il codice d'uscita (ExitCode vuoto).
+$null = $sonda.Handle
+$deadline = (Get-Date).AddSeconds(90)
+while (-not (Test-Path $pronto) -and -not $sonda.HasExited -and (Get-Date) -lt $deadline) {
+    Start-Sleep -Milliseconds 300
+}
+
+if (-not (Test-Path $pronto)) {
+    if (-not $sonda.HasExited) { Stop-Process -Id $sonda.Id -Force -ErrorAction SilentlyContinue }
+    Get-Content $sondaLog -ErrorAction SilentlyContinue | ForEach-Object { "  $_" }
+    Write-Output "  FALLITA: la sonda non ha preparato il legno"
+    $esito = 1
+} else {
+    $idGs = "$(Compose ps -q gameserver)".Trim()
+    $orologio = [System.Diagnostics.Stopwatch]::StartNew()
+    Compose stop gameserver 2>&1 | Out-Null
+    $secondi = $orologio.Elapsed.TotalSeconds
+    Set-Content -Path $fine -Value "fermo" -Encoding ascii
+    $sonda.WaitForExit(30000) | Out-Null
+    if (-not $sonda.HasExited) { Stop-Process -Id $sonda.Id -Force -ErrorAction SilentlyContinue }
+    Get-Content $sondaLog -ErrorAction SilentlyContinue | ForEach-Object { "  $_" }
+    $sondaOk = $sonda.HasExited -and $sonda.ExitCode -eq 0
+
+    $codice = "$(& docker inspect -f '{{.State.ExitCode}}' $idGs 2>$null)".Trim()
+    $salvato = Compose logs --no-color gameserver 2>&1 | Select-String "\[SPEGNIMENTO\] mondo salvato tick=(\d+)" |
+        Select-Object -Last 1
+    Write-Output ("  container fermato in {0:F1} s, codice d'uscita $codice" -f $secondi)
+
+    Compose start gameserver 2>&1 | Out-Null
+    if (-not (Aspetta-Server $udpPrima)) { Write-Output "  il game server non e ripartito"; Esci 1 }
+    # Il mondo si carica a server gia in ascolto.
+    $caricato = @()
+    $deadline = (Get-Date).AddSeconds(90)
+    while ($caricato.Count -le $caricPrima -and (Get-Date) -lt $deadline) {
+        $caricato = @(Compose logs --no-color gameserver 2>&1 | Select-String "Loaded world snapshot tick=(\d+)")
+        if ($caricato.Count -le $caricPrima) { Start-Sleep -Milliseconds 700 }
+    }
+
+    Push-Location "$root\tools\loadtest"
+    & dotnet run -c Release --no-build -- regole spegnimento-verifica
+    $ritrovato = $LASTEXITCODE
+    Pop-Location
+
+    $tickSalvato  = if ($salvato) { $salvato.Matches[0].Groups[1].Value } else { "nessuno" }
+    $tickCaricato = if ($caricato.Count -gt $caricPrima) { $caricato[-1].Matches[0].Groups[1].Value } else { "nessuno" }
+    Write-Output "  salvato allo spegnimento al tick $tickSalvato, ricaricato il tick $tickCaricato"
+
+    if (-not $sondaOk) {
+        Write-Output "  FALLITA: la sonda non e rimasta dentro fino allo stop"; $esito = 1
+    } elseif ($codice -ne "0") {
+        Write-Output "  FALLITA: il container non e uscito pulito (codice $codice; 137 vuol dire ucciso dopo i 30 s)"; $esito = 1
+    } elseif (-not $salvato) {
+        Write-Output "  FALLITA: nel log del server non c'e il salvataggio allo spegnimento"; $esito = 1
+    } elseif ($tickSalvato -ne $tickCaricato) {
+        Write-Output "  FALLITA: il mondo ricaricato non e quello salvato allo spegnimento"; $esito = 1
+    } elseif ($ritrovato -ne 0) {
+        Write-Output "  FALLITA"; $esito = 1
+    } else {
+        Write-Output "  OK: fermato con docker compose stop, il legno dato un attimo prima c'e ancora"
+    }
+}
+Remove-Item $pronto, $fine, "$sondaLog.err" -Force -ErrorAction SilentlyContinue
+
 # ---- rifiuto di aprire col segreto di sviluppo -----------------------------
 Write-Output ""
 Write-Output "--- apertura al pubblico: col segreto di sviluppo il container non parte"

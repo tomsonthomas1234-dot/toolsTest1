@@ -288,5 +288,6 @@ basta cambiare la riga `server`, senza rifare la build. La prova è
 
 Costruisce e accende lo stesso stack come progetto Docker a parte, con
 password generate a caso, fa girare le prove di `regole.ps1` contro quello
-(compreso un riavvio del container e il rifiuto del segreto di sviluppo), poi
+(compreso un riavvio del container, il salvataggio allo spegnimento con
+`docker compose stop` e una sonda dentro, e il rifiuto del segreto di sviluppo), poi
 spegne e cancella tutto. Non tocca i container di sviluppo né il mondo vero.

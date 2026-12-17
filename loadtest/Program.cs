@@ -23,9 +23,12 @@ if (modoRegole) args = args.Skip(1).ToArray();
 // processi diversi, con in mezzo il server spento e riacceso.
 string metaPersistenza = null;
 // Lo stesso per lo spegnimento (S4): "spegnimento-prepara" spegne il server
-// con Ctrl+C, "spegnimento-verifica" guarda dopo la riaccensione.
+// con Ctrl+C, "spegnimento-verifica" guarda dopo la riaccensione. In Docker
+// (S4b) "spegnimento-docker" prepara e resta dentro mentre regole-docker.ps1
+// ferma il container.
 if (modoRegole && args.Length > 0 && (args[0] == "prepara" || args[0] == "verifica" ||
-                                      args[0] == "spegnimento-prepara" || args[0] == "spegnimento-verifica"))
+                                      args[0] == "spegnimento-prepara" || args[0] == "spegnimento-verifica" ||
+                                      args[0] == "spegnimento-docker"))
 {
     metaPersistenza = args[0];
     args = args.Skip(1).ToArray();
@@ -160,6 +163,8 @@ if (modoRegole)
     // lo zaino delle altre prove di persistenza non c'entra.
     if (metaPersistenza == "spegnimento-prepara")
         return ProvaSpegnimento.Prepara(TokenSonda(16), host, port) ? 0 : 1;
+    if (metaPersistenza == "spegnimento-docker")
+        return ProvaSpegnimento.PreparaDocker(TokenSonda(16), host, port) ? 0 : 1;
     if (metaPersistenza == "spegnimento-verifica")
         return ProvaSpegnimento.Verifica(TokenSonda(16), host, port) ? 0 : 1;
 
