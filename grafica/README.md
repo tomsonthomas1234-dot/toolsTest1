@@ -147,6 +147,13 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   l'Affioramento) scintille e luce si fermano. Le punte piene e l'Affioramento hanno una luce propria
   (`_EMISSION` con `RealtimeEmissive`), tenuta bassa. Le scintille sono luce: non si scuriscono di sera. La
   scintilla e' una texture 32x32 fatta da codice. Foto e controlli in `BaglioreScreenshot.cs` (`-prefisso`).
+  La Fiamma persistente dell'Adepto (G9d2) sta in `Script/Fx/FiammaFx.cs`: `EntityView.ApplyCrystalFlame` la
+  mostra a ogni istantanea. La vista resta a scala 1 e la sua primitiva (con il collisore) si spegne; al posto
+  del disco arancione un cilindro basso di terra bruciata opaca largo quanto la zona, fiamme basse stirate in
+  su (`Stretch`) sparse nel cerchio, un anello di fiamme più fitte sul bordo appena tinto della fazione, un
+  velo di fumo, scintille e una luce arancio che trema. Nell'ultimo 0,8 s (secondi dal server) smette di
+  nascere e la luce cala; oltre 60 m si ferma. Nuvoletta e puntino di `FuocoFx`, tetto 230 particelle a
+  fiamma. Foto e controlli in `FiammaScreenshot.cs` (`-prefisso`, `-prima` per il disco di prima).
   Le abilità (G9e) stanno in `Script/Fx/AbilityFx.cs`: le nove forme di A14r4b/c (arco, cerchio, area,
   linea, scia, lampo, dritta, punto, alleato) sono ora scintille del colore dell'abilità, nate lungo la forma
   e mosse come lei (in fuori sull'anello che si allarga, verso il petto nel lampo, avanti sulla linea,
@@ -250,3 +257,10 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   si deformano (G9e). Nelle foto fatte dall'alto un `Plane` col materiale di base lucido riflette il sole e
   sembra bianco: materiale URP Lit con `_BaseColor` e `_Smoothness` 0; e la prima foto di una scena
   appena fatta esce slavata anche dopo un `Render` a vuoto: la si fa due volte (`AbilitaFxScreenshot`).
+- Una primitiva schiacciata a disco (scala 8 x 0,15 x 8) deforma i suoi figli: il nome, girato verso la camera
+  sotto un padre con scale diverse sugli assi, esce stirato in strisce bianche. Per un oggetto piatto la vista
+  resta a scala 1 e il disco è un figlio suo (G9d2). E ancora CS0102 (`Fiamme` proprietà e `Fiamme()` ricetta
+  dei colori): ci sono ricascato, i metodi dei colori si chiamano `ColoreFiamme` e simili.
+- Una fiamma fatta con la nuvoletta tonda sembra una pallina arancione: per le lingue di fuoco il renderer va in
+  `Stretch` (`lengthScale` 2,2, `velocityScale` 0,15), senza rotazione (G9d2). Il materiale di base delle
+  primitive è lucido: un disco scuro riflette il cielo e sembra ardesia, va reso opaco (`_Smoothness` 0).
