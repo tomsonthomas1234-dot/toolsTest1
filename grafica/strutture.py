@@ -15,8 +15,12 @@
 #   banco      1,45 x 0,7 m, piano a 0,85 m, con un ceppo e un mazzuolo sopra;
 #   baule      0,8 x 0,5 m, alto 0,52 col coperchio bombato, fasce di ferro.
 #
-# Uso: blender -b --python strutture.py -- <cartella di uscita>
+#   falo'      (G9d4) cerchio di sassi largo 1,1 m, cenere, brace e cinque
+#              ciocchi a stella, alto 0,3 m.
+#
+# Uso: blender -b --python strutture.py -- <cartella di uscita> [nomi...]
 # es.  ... -- C:\precursori\asset-esterni\unity\ProvaStile\Generati\Strutture
+#      ... -- <stessa cartella> falo      (solo il falo')
 import bpy, bmesh, sys, os, math, random
 from mathutils import Vector, Matrix, noise
 
@@ -627,9 +631,95 @@ def orto():
         esporta("orto_" + stato, pz)
 
 
-palizzata()
-banco()
-baule()
-fornace()
-orto()
-print("STRUTTURE fatte in", uscita)
+# ------------------------------------------------------------------ falo'
+def falo():
+    """Il falo' (G9d4) al posto del vecchio modello a blocchi: un cerchio di
+    sassi mezzi interrati, dentro cenere e carbone a raso terra con la brace
+    accesa in mezzo, e cinque ciocchi coricati a stella con la punta che
+    brucia verso il centro. Basso (0,3 m) e aperto in mezzo, perche' le
+    fiamme sono le particelle di FuocoFx: il modello non le deve coprire.
+    Rotondo e senza niente di lato, cosi il centro dei suoi limiti e' il
+    centro del fuoco (FuocoFx.Ingombro). Largo 1,1 m."""
+    pz = Pezzi(fissi={"fuliggine", "brace"})
+    rnd = random.Random(97)
+    N = 20
+
+    # cenere e carbone: un disco appena bombato e mosso, sotto i ciocchi
+    def disco(mat, raggio, z0, cupola, giri, mosso):
+        b = pz.di(mat)
+        uv = b.loops.layers.uv.active
+        T = TEX[mat]
+        sf = rnd.random() * 9
+        cen = b.verts.new((0, 0, z0 + cupola))
+        anelli = []
+        for k in range(1, giri + 1):
+            t = k / giri
+            anello = []
+            for i in range(N):
+                a = 2 * math.pi * i / N
+                # il bordo non e' un cerchio: la cenere si sparge a chiazze
+                r = raggio * t * (1 + mosso * t * noise.noise(Vector((math.cos(a) * 1.8, math.sin(a) * 1.8, sf))))
+                z = z0 + cupola * (1 - t * t) + 0.008 * noise.noise(Vector((math.cos(a) * r * 6, math.sin(a) * r * 6, sf + 3)))
+                anello.append(b.verts.new((math.cos(a) * r, math.sin(a) * r, z)))
+            anelli.append(anello)
+
+        def faccia(vs):
+            f = b.faces.new(vs)
+            f.smooth = True
+            f.normal_update()
+            if f.normal.z < 0:
+                f.normal_flip()
+            for lp in f.loops:
+                lp[uv].uv = (lp.vert.co.x / T + 0.3, lp.vert.co.y / T + 0.7)
+
+        for i in range(N):
+            faccia((cen, anelli[0][i], anelli[0][(i + 1) % N]))
+        for k in range(giri - 1):
+            for i in range(N):
+                j = (i + 1) % N
+                faccia((anelli[k][i], anelli[k][j], anelli[k + 1][j], anelli[k + 1][i]))
+
+    disco("fuliggine", 0.46, 0.004, 0.035, 3, 0.18)
+    # la brace in mezzo, appena sopra la cenere
+    disco("brace", 0.2, 0.02, 0.03, 2, 0.3)
+    for k in range(7):
+        a, d = rnd.uniform(0, 2 * math.pi), rnd.uniform(0.03, 0.2)
+        s = rnd.uniform(0.05, 0.08)
+        sasso(pz, "brace", (math.cos(a) * d, math.sin(a) * d, 0.045), (s, s * 0.8, s * 0.55), rnd, sudd=1)
+    # qualche pezzo di carbone spento sul bordo della cenere
+    for k in range(6):
+        a, d = rnd.uniform(0, 2 * math.pi), rnd.uniform(0.24, 0.36)
+        s = rnd.uniform(0.04, 0.07)
+        sasso(pz, "fuliggine", (math.cos(a) * d, math.sin(a) * d, 0.03), (s, s * 0.7, s * 0.5), rnd, sudd=1)
+
+    # cinque ciocchi a stella: da fuori (corteccia, taglio chiaro) verso il
+    # centro (carbonizzati, la punta che brilla), alzati sulla brace
+    for k in range(5):
+        a = 2 * math.pi * k / 5 + rnd.uniform(-0.2, 0.2)
+        r = rnd.uniform(0.042, 0.055)
+        fuori_ = Vector((math.cos(a) * 0.5, math.sin(a) * 0.5, r * 0.9))
+        mezzo = Vector((math.cos(a) * 0.24, math.sin(a) * 0.24, r * 0.9 + 0.07))
+        dentro_ = Vector((math.cos(a + 0.25) * 0.05, math.sin(a + 0.25) * 0.05, rnd.uniform(0.2, 0.26)))
+        seme = rnd.random()
+        tronco(pz, "corteccia", fuori_, mezzo, r, r * 0.95, lati=8, anelli=2, chiudi0=True, chiudi1=False,
+               rnd=random.Random(seme))
+        tronco(pz, "fuliggine", mezzo, dentro_, r * 0.95, r * 0.7, lati=8, anelli=2, chiudi1=True,
+               mat_taglio="brace", rnd=random.Random(seme))
+
+    # il cerchio di sassi, mezzi interrati, uno accanto all'altro
+    sassi = 12
+    for i in range(sassi):
+        a = 2 * math.pi * (i + 0.5) / sassi + rnd.uniform(-0.06, 0.06)
+        s = rnd.uniform(0.16, 0.22)
+        r = 0.45 + rnd.uniform(-0.015, 0.02)
+        sasso(pz, "pietra", (math.cos(a) * r, math.sin(a) * r, s * 0.18), (s, s * 0.85, s * 0.6), rnd)
+    esporta("falo", pz)
+
+
+# Senza altri argomenti fa tutte le strutture; altrimenti solo quelle nominate
+# (es. "-- <uscita> falo"): le altre restano come sono.
+TUTTE = {"palizzata": palizzata, "banco": banco, "baule": baule, "fornace": fornace, "orto": orto, "falo": falo}
+scelte = sys.argv[sys.argv.index("--") + 2:] or list(TUTTE)
+for nome in scelte:
+    TUTTE[nome]()
+print("STRUTTURE fatte in", uscita, scelte)
