@@ -723,9 +723,9 @@ sealed class Sonda : IDisposable
         lock (Mondo) return Mondo.Values.Where(e => e.Type == tipo).Select(e => e.EntityId).ToHashSet();
     }
 
-    public int Quanti(ItemType t)
+    public int Quanti(ItemType t, byte sotto = 0)
     {
-        lock (Zaino) return Zaino.TryGetValue((t, (byte)0), out int n) ? n : 0;
+        lock (Zaino) return Zaino.TryGetValue((t, sotto), out int n) ? n : 0;
     }
 
     public void Poll() => _net.PollEvents();
@@ -5090,6 +5090,26 @@ static class Regole
         bool stessaAscia = usuraDopo == usuraPrima;
         bool pilaOk      = pietre != null && pietre.Count == 8;
 
+        // --- i cristalli: il baule deve dire il grado, se no chi li riprende ne
+        // chiede uno che dentro non c'e' (19 dicembre)
+        const byte Epico = (byte)CrystalType.Epic;
+        s.Admin("give Crystal 2 Epic");
+        bool cristalliOk = s.Attendi(() => s.Quanti(ItemType.Crystal, Epico) == 2, 8);
+        s.SpostaNelBaule(baule.EntityId, ItemType.Crystal, 2, 0, deposita: true, Epico);
+        InventoryItem cristalli = null;
+        s.Attendi(() => s.Quanti(ItemType.Crystal, Epico) == 0 && (cristalli = s.UltimoBaule?.Items.FirstOrDefault(i => i.Type == ItemType.Crystal)) != null, 8);
+        Console.WriteLine($"  cristalli nel baule: {cristalli?.Count ?? 0} di grado {cristalli?.Subtype ?? 0} (atteso {Epico})");
+        cristalliOk &= cristalli != null && cristalli.Subtype == Epico && cristalli.Count == 2;
+        if (cristalli != null)
+        {
+            // come fa il client: si richiede quello che il baule ha detto
+            s.SpostaNelBaule(baule.EntityId, ItemType.Crystal, cristalli.Count, 0, deposita: false, cristalli.Subtype);
+            bool tornati = s.Attendi(() => s.Quanti(ItemType.Crystal, Epico) == 2, 8);
+            Console.WriteLine($"  cristalli ripresi: {s.Quanti(ItemType.Crystal, Epico)}");
+            cristalliOk &= tornati;
+        }
+        if (!cristalliOk) { Console.WriteLine("  FALLITA: i cristalli non tornano dal baule"); return false; }
+
         if (depositata && uscitaDalloZaino && stessaAscia && pilaOk)
         {
             Console.WriteLine("  OK: stesso esemplare all'andata e al ritorno, e le pile si spostano intere");
@@ -5463,6 +5483,76 @@ static class Regole
         }
 
         if (ok) Console.WriteLine("  OK: col segno il lupo lascia stare la sonda, senza la morde");
+        return ok;
+    }
+
+    /// <summary>
+    /// La carcassa (19 dicembre): chi uccide un cinghiale non riceve niente
+    /// subito; la roba si prende con [E], una volta sola, e la puo' prendere
+    /// anche un altro. A uccide, B raccoglie.
+    /// </summary>
+    public static bool Carcassa(string tokenA, string tokenB, string host, int port)
+    {
+        Console.WriteLine("--- carcassa: il bottino di un animale si raccoglie con [E]");
+        using var a = new Sonda(tokenA, host, port);
+        using var b = new Sonda(tokenB, host, port);
+        if (!a.AttendiPronta() || !b.AttendiPronta()) { Console.WriteLine("  FALLITA: le sonde non sono entrate in gioco"); return false; }
+
+        const float PX = 330f, PZ = -290f;
+        foreach (var s in new[] { a, b })
+        {
+            s.Admin("clearinv");
+            s.Admin($"tp {PX.ToString(Inv)} {PZ.ToString(Inv)}");
+        }
+        if (!a.Attendi(() => Dist(a.X, a.Z, PX, PZ) < 2f, 8) || !b.Attendi(() => Dist(b.X, b.Z, PX, PZ) < 2f, 8))
+        { Console.WriteLine("  FALLITA: teletrasporto non arrivato"); return false; }
+
+        var prima = a.IdVisti(EntityType.Boar);
+        a.Admin("spawn boar");
+        EntityState boar = null;
+        a.Attendi(() => (boar = a.PiuVicina(EntityType.Boar, PX, PZ, prima)) != null && Dist(boar.X, boar.Z, PX, PZ) < 4f, 5);
+        if (boar == null) { Console.WriteLine("  FALLITA: il cinghiale non e' comparso"); return false; }
+        ulong id = boar.EntityId;
+
+        uint Bit() { lock (b.Mondo) return b.Mondo.TryGetValue(id, out var e) ? e.Flags : 0u; }
+        bool ok = true;
+        void Serve(string cosa, bool vero)
+        {
+            Console.WriteLine($"  {cosa}: {(vero ? "si" : "NO")}");
+            if (!vero) { ok = false; Console.WriteLine($"  FALLITA: {cosa}"); }
+        }
+        try
+        {
+            Serve("da vivo non ha il segno della roba", (Bit() & AnimalState.Loot) == 0);
+            a.Admin($"effetto sanguina 1000 2 {id}");
+            Serve("morto, la carcassa ha la roba", b.Attendi(() => (Bit() & AnimalState.Loot) != 0, 6));
+            a.Attendi(() => false, 0.6);
+            Serve("chi l'ha ucciso non ha ricevuto niente", a.Quanti(ItemType.Meat) == 0 && a.Quanti(ItemType.Bone) == 0);
+
+            // Vagando puo' essere caduto a piu' di 5 metri: B gli va accanto.
+            EntityState caduto;
+            lock (b.Mondo) caduto = b.Mondo.TryGetValue(id, out var q) ? q : boar;
+            foreach (var s in new[] { a, b }) s.Admin($"tp {(caduto.X + 1f).ToString(Inv)} {caduto.Z.ToString(Inv)}");
+            b.Attendi(() => Dist(b.X, b.Z, caduto.X + 1f, caduto.Z) < 1f, 5);
+            b.Raccogli(id);
+            b.Attendi(() => b.Quanti(ItemType.Meat) > 0 && b.Quanti(ItemType.Bone) > 0, 5);
+            int carne = b.Quanti(ItemType.Meat), ossa = b.Quanti(ItemType.Bone);
+            Console.WriteLine($"  B raccoglie: {carne} carne, {ossa} ossa; avviso: {b.UltimoConsumo?.Message}");
+            // il doppio nell'era rigogliosa: conta il rapporto
+            Serve("3 carne e 2 ossa (o il doppio)", (carne, ossa) is (3, 2) or (6, 4));
+            Serve("dopo, la carcassa e' vuota", b.Attendi(() => (Bit() & AnimalState.Loot) == 0, 5));
+
+            a.Raccogli(id); b.Raccogli(id);
+            a.Attendi(() => false, 1);
+            Serve("una seconda volta non da' niente", a.Quanti(ItemType.Meat) == 0 && b.Quanti(ItemType.Meat) == carne);
+        }
+        finally
+        {
+            a.Admin($"remove {id}");
+            foreach (var s in new[] { a, b }) s.Admin("clearinv");
+            a.Attendi(() => false, 0.5);
+        }
+        if (ok) Console.WriteLine("  OK: la carcassa si raccoglie una volta sola, da chiunque");
         return ok;
     }
 
@@ -12848,7 +12938,15 @@ static class Regole
             Pausa(0.3);
             int prima = a.Quanti(ItemType.RawHide);
             Effetto(a, $"sanguina 1000 2 {lupo.EntityId}");
+            // Dal 19 dicembre le pelli restano nella carcassa: si raccolgono.
+            Aspetta(() => { lock (a.Mondo) return a.Mondo.TryGetValue(lupo.EntityId, out var c) && (c.Flags & AnimalState.Loot) != 0; }, 5);
+            // Vagando puo' essere caduto a piu' di 5 metri: A gli va accanto.
+            EntityState caduto;
+            lock (a.Mondo) caduto = a.Mondo.TryGetValue(lupo.EntityId, out var q) ? q : lupo;
+            Tp(a, caduto.X + 1f, caduto.Z); Pausa(0.3);
+            a.Raccogli(lupo.EntityId);
             Aspetta(() => a.Quanti(ItemType.RawHide) > prima, 5);
+            Tp(a, PX, PZ);
             Pausa(0.3);
             return a.Quanti(ItemType.RawHide) - prima;
         }

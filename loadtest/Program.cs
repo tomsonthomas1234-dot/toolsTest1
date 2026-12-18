@@ -224,6 +224,7 @@ if (modoRegole)
         ("combinazioni",            () => Regole.Combinazioni(tokens[1], host, port)),
         ("terra che si consuma",    () => Regole.TerraSiConsuma(tokens[1], host, port)),
         ("segno di prova",          () => Regole.SegnoDiProva(tokens[1], host, port)),
+        ("carcassa",                () => Regole.Carcassa(tokens[1], tokens[0], host, port)),
         ("morire costa",            () => Regole.MorireCosta(tokens[1], host, port)),
         ("a terra contro le creature", () => Regole.ATerraControLeCreature(tokens[1], tokens[0], host, port)),
         ("avvisi sugli unici",      () => Regole.AvvisiSugliUnici(tokens[1], tokens[0], host, port)),
