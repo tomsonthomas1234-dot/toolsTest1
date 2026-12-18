@@ -76,6 +76,11 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
   (`corteccia`, `legno`, `ferro`, `corda`, `pietra`, `terra`, `fuliggine`, `brace`, `foglia`, `cavolo`), UV in
   metri. `blender -b --python strutture.py -- <uscita>`, uscita
   `asset-esterni/unity/ProvaStile/Generati/Strutture`; li legge `StruttureBuilder.cs`.
+  Fa anche il falò (G9d4, `falo.fbx`): cerchio di dodici sassi largo 1,1 m, cenere e carbone a raso terra, brace
+  in mezzo e cinque ciocchi a stella con la punta carbonizzata che brilla; alto 0,3 m e aperto in mezzo, perché le
+  fiamme sono le particelle di `FuocoFx` e il modello non le deve coprire. Rotondo e senza catasta di lato, così il
+  centro dei suoi limiti è il centro del fuoco (`FuocoFx.Ingombro`). Dopo i nomi della cartella si possono dare le
+  sole strutture da rifare: `blender -b --python strutture.py -- <uscita> falo`.
 - `armature.py` — le armature del busto (G16a): giubba di cuoio, cotta di ferro e corazza d'osso fatte dalla
   tunica del giocatore (dalla camicia per la donna) tagliata, spianata e spinta in fuori, con gli stessi pesi e una
   cintura sopra; l'osso ha quattro lamine sul petto. Texture 1K in `<nome>_textures`, uscita `<nome>_armature.fbx`
@@ -246,6 +251,10 @@ Blender portatile: `C:\precursori\strumenti\blender-5.2.5-windows-x64\blender.ex
 - In un `MonoBehaviour` una proprietà e un metodo non possono avere lo stesso nome (`Fumo` la proprietà,
   `Fumo(...)` la ricetta): C# non lo compila (CS0102). In `FuocoFx` le ricette si chiamano `RicettaFumo` e
   simili (G9d1). La bocca della fornace di `strutture.py` (-Y in Blender) in Unity guarda +Z del prefab.
+- `StruttureBuilder.Batch` riscrive tutti i prefab delle strutture: quelli che non sono cambiati escono con gli ID
+  rimescolati e i materiali con le fini riga cambiate. Si committa solo il prefab rifatto (G9d4). Un controllo
+  "di lato" misurato dal centro dei limiti sbaglia sulla fornace, che ha la catasta a +X: si misura dalla bocca
+  del fumo (`FuocoScreenshot`, G9d4).
 - Una luce propria forte (emissione al 45% del colore) su un materiale Lit chiaro lo sbianca: i cristalli
   diventano pastello e perdono il colore del grado. Al 20-22% brillano di sera e restano colorati (G9d3).
   Le scintille piccole (sotto 0,1 m) a dieci metri non si vedono: servono 0,1-0,2 m.
