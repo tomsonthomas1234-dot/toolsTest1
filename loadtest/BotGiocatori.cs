@@ -7,12 +7,13 @@
 //   LoadTest.exe bot prova <host> <porta> <urlApi>     la prova automatica
 using System.Globalization;
 using Precursori.Shared.Net;
+using Precursori.Shared.World;
 
 sealed class BotGiocatore
 {
     public const string Aiuto =
         "segui, fermi, vieni, attacca (me), caccia (le belve), duello (fra loro), costruisci, smonta, " +
-        "abilita si/no, arma spada/lancia/arco/bastone, classe guerriero/cacciatore/esploratore/mago. " +
+        "abilita si/no, forza base/comune/raro/epico, arma spada/lancia/arco/bastone, classe guerriero/cacciatore/esploratore/mago. " +
         "Per uno solo: bot1 segui";
 
     enum Fare { Segui, Fermi, Attacca, Caccia, Duello, Costruisci }
@@ -36,7 +37,8 @@ sealed class BotGiocatore
 
     Fare _fare = Fare.Segui;
     bool _usaAbilita = true;
-    string _arma, _classe;
+    string _arma, _classe, _grado = "comune";
+    static readonly string[] GradiArma = { "base", "comune", "raro", "epico" };
     ItemType _tipoArma;
     WeaponFamily _famiglia;
 
@@ -109,7 +111,7 @@ sealed class BotGiocatore
         (_tipoArma, _famiglia) = ArmaDi(_arma);
         _s.Admin("clearinv");
         _s.Admin("abilita azzera");
-        _s.ChiediAdmin($"dai {_tipoArma} epico", "dai: ");
+        _s.ChiediAdmin($"dai {_tipoArma} {_grado}", "dai: ");
         if (_famiglia == WeaponFamily.Bow) _s.Admin("give Arrow 200");
         _s.Dotazione(_tipoArma, ItemType.None, SideItemType.None);
         _s.Posizione(0);
@@ -205,6 +207,20 @@ sealed class BotGiocatore
         get { double a = Math.PI * 2 * (_n - 1) / Math.Max(1, _quanti); return ((float)Math.Cos(a) * 3f, (float)Math.Sin(a) * 3f); }
     }
 
+    /// Il duello sta a 16 metri da chi guarda, sulla terra: chi combatte
+    /// colpisce il nemico piu vicino, e da presso sarebbe lui.
+    float _arenaX, _arenaZ;
+    void ScegliArena()
+    {
+        for (int i = 0; i < 8; i++)
+        {
+            double a = Math.PI / 4 * i;
+            (_arenaX, _arenaZ) = (_capoX + (float)Math.Cos(a) * 16f, _capoZ + (float)Math.Sin(a) * 16f);
+            if (Costa.Terra(_arenaX, _arenaZ)) break;
+        }
+        Salta(_arenaX + Scarto.X, _arenaZ + Scarto.Z);
+    }
+
     void Obbedisci(string cosa, string quale, bool rispondo)
     {
         void Passa(Fare f, string detto)
@@ -219,7 +235,7 @@ sealed class BotGiocatore
             case "vieni":      Vieni(); if (rispondo) Dice("eccoci"); break;
             case "attacca":    Passa(Fare.Attacca, "in guardia!"); break;
             case "caccia":     Passa(Fare.Caccia, "a caccia con te"); break;
-            case "duello":     Passa(Fare.Duello, "ci battiamo fra noi"); break;
+            case "duello":     ScegliArena(); Passa(Fare.Duello, "ci battiamo fra noi"); break;
             case "costruisci": PreparaCampo(); Passa(Fare.Costruisci, "costruiamo un campo qui"); break;
             case "smonta":
                 ulong[] via;
@@ -233,6 +249,8 @@ sealed class BotGiocatore
                 break;
             case "arma" when Armi.Contains(quale):
                 _arma = quale; Equipaggiati(); if (rispondo) Dice($"ora con {quale}"); break;
+            case "forza" when GradiArma.Contains(quale):
+                _grado = quale; Equipaggiati(); if (rispondo) Dice($"armi di grado {quale}"); break;
             case "classe" when Classi.Contains(quale):
                 _classe = quale; Equipaggiati(); if (rispondo) Dice($"ora {quale}"); break;
             default:
@@ -272,6 +290,7 @@ sealed class BotGiocatore
 
         var nemico = Bersaglio(capo);
         if (nemico != null) Combatti(nemico, ora);
+        else if (_fare == Fare.Duello) VaiA(_arenaX + Scarto.X, _arenaZ + Scarto.Z, 0.8f);
         else VaiA(_capoX + Scarto.X, _capoZ + Scarto.Z, 0.8f);
     }
 
@@ -308,6 +327,7 @@ sealed class BotGiocatore
                       ((e.Flags >> 8) & 0xFF) != _miaFazione && ((e.Flags >> 8) & 0xFF) != _capoFazione;
                 // La caccia resta attorno a chi gioca, non dove va la belva.
                 if (!va || Regole.Dist(e.X, e.Z, _capoX, _capoZ) > 35f) continue;
+                if (_fare == Fare.Duello && Regole.Dist(e.X, e.Z, _capoX, _capoZ) < 7f) continue;
                 float d = Regole.Dist(e.X, e.Z, _s.X, _s.Z);
                 if (d < migliore) { migliore = d; scelto = e; }
             }

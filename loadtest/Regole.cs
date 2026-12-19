@@ -785,7 +785,7 @@ sealed class Sonda : IDisposable
         });
     }
 
-    public void ChiediRiparazione(ulong bersaglio)
+    public void ChiediRiparazione(ulong bersaglio, ItemType oggetto = ItemType.None)
     {
         UltimaRiparazione = null;
         Manda(NetMsgType.Command, new CommandMsg
@@ -794,6 +794,7 @@ sealed class Sonda : IDisposable
             Type      = CommandType.Repair,
             Payload   = MessagePack.MessagePackSerializer.Serialize(new RepairCommand
             {
+                Type = oggetto,
                 TargetEntityId = bersaglio,
             }),
         });
@@ -5511,6 +5512,145 @@ static class Regole
     /// subito; la roba si prende con [E], una volta sola, e la puo' prendere
     /// anche un altro. A uccide, B raccoglie.
     /// </summary>
+    // Riparare dallo zaino rimette a nuovo davvero l'esemplare, e costa solo se
+    // serve. Prima i materiali sparivano e l'oggetto restava consumato.
+    public static bool Riparare(string token, string host, int port)
+    {
+        Console.WriteLine("--- riparare: un'arma dallo zaino e un banco da lavoro");
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+        bool ok = true;
+        void Serve(string cosa, bool vero)
+        {
+            Console.WriteLine($"  {cosa}: {(vero ? "si" : "NO")}");
+            if (!vero) { ok = false; Console.WriteLine($"  FALLITA: {cosa}"); }
+        }
+        string Ripara(ulong id, ItemType cosa = ItemType.None)
+        {
+            s.ChiediRiparazione(id, cosa);
+            s.Attendi(() => s.UltimaRiparazione != null, 5);
+            return $"{s.UltimaRiparazione?.Success}: {s.UltimaRiparazione?.Message}";
+        }
+        string Spada() => s.ChiediAdmin("usura", "usura: ") ?? "";
+        ulong banco = 0;
+        const float PX = 330f, PZ = -290f;
+        try
+        {
+            s.Admin("setfaction 2");
+            s.Admin($"tp {PX.ToString(Inv)} {PZ.ToString(Inv)}");
+            s.Admin("clearinv");
+            s.Admin("give StoneSword 1");
+            s.Attendi(() => s.Quanti(ItemType.StoneSword) == 1 && Dist(s.X, s.Z, PX, PZ) < 2f, 6);
+            s.Dotazione(ItemType.StoneSword, ItemType.None, SideItemType.None);
+            string nuova = Spada();
+            s.ChiediAdmin("usura 20", "usura: ");
+            string consumata = Spada();
+            Console.WriteLine($"  nuova [{nuova}]  consumata [{consumata}]");
+            Serve("l'usura si vede", nuova != consumata);
+
+            string senza = Ripara(0, ItemType.StoneSword);
+            Console.WriteLine($"  senza materiali -> {senza}");
+            Serve("senza materiali dice cosa serve", senza.StartsWith("False") && senza.Contains("pietra") && Spada() == consumata);
+
+            s.Admin("give Wood 6");
+            s.Admin("give Stone 6");
+            s.Attendi(() => s.Quanti(ItemType.Stone) == 6, 5);
+            string fatta = Ripara(0, ItemType.StoneSword);
+            Serve("riparata, torna come nuova", fatta.StartsWith("True") && Spada() == nuova);
+            s.Attendi(() => s.Quanti(ItemType.Stone) == 5, 3);
+            string inutile = Ripara(0, ItemType.StoneSword);
+            Serve("gia' nuova: rifiuta e non consuma", inutile.StartsWith("False") && s.Quanti(ItemType.Stone) == 5);
+
+            var prima = s.IdVisti(EntityType.Workbench);
+            s.ChiediRicetta(s.IndiceRicetta("Workbench"), PX + 2f, PZ);
+            EntityState b = null;
+            s.Attendi(() => (b = s.PiuVicina(EntityType.Workbench, PX, PZ, prima)) != null, 10);
+            banco = b?.EntityId ?? 0;
+            Serve("il banco c'e'", banco != 0);
+            Serve("banco nuovo: rifiuta", Ripara(banco).StartsWith("False"));
+            s.Admin("give Leather 3");
+            s.Attendi(() => s.Quanti(ItemType.Leather) == 3, 5);
+            s.ChiediRicetta(s.IndiceRicetta("Leather Hood"), PX, PZ);
+            Serve("il banco si usa", s.Attendi(() => s.Quanti(ItemType.LeatherHood) == 1, 8));
+            int legno = s.Quanti(ItemType.Wood);
+            Serve("poi si ripara, con 2 legno", Ripara(banco).StartsWith("True") && s.Attendi(() => s.Quanti(ItemType.Wood) == legno - 2, 3));
+        }
+        finally
+        {
+            if (banco != 0) s.Admin($"remove {banco}");
+            s.Admin("clearinv");
+            s.Attendi(() => false, 0.5);
+        }
+        if (ok) Console.WriteLine("  OK: si ripara quello che e' consumato, e solo quello");
+        return ok;
+    }
+
+    // La barca: col tavolo lontano 30 m si mette in mare, a terra no, e senza
+    // tavolo nemmeno. Un rifiuto non consuma niente.
+    public static bool BarcaInAcqua(string token, string host, int port)
+    {
+        Console.WriteLine("--- barca: in acqua col tavolo nel campo, a terra no");
+        using var s = new Sonda(token, host, port);
+        if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+        bool ok = true;
+        void Serve(string cosa, bool vero)
+        {
+            Console.WriteLine($"  {cosa}: {(vero ? "si" : "NO")}");
+            if (!vero) { ok = false; Console.WriteLine($"  FALLITA: {cosa}"); }
+        }
+        const float PX = 330f, PZ = -290f, MX = 345f;
+        ulong barca = 0, tavolo = 0;
+        bool Materiali() => s.Quanti(ItemType.Wood) == 6 && s.Quanti(ItemType.Leather) == 2;
+        string Crea(float x)
+        {
+            s.UltimoCraft = null;
+            s.ChiediRicetta(s.IndiceRicetta("Boat"), x, PZ);
+            s.Attendi(() => s.UltimoCraft is { Pending: false }, 5);
+            return $"{s.UltimoCraft?.Success}: {s.UltimoCraft?.ResultName}";
+        }
+        try
+        {
+            s.Admin("setfaction 2");
+            s.Admin("clearinv");
+            s.Admin($"tp {PX.ToString(Inv)} {PZ.ToString(Inv)}");
+            s.Admin("give Wood 6");
+            s.Admin("give Leather 2");
+            s.Attendi(() => Materiali() && Dist(s.X, s.Z, PX, PZ) < 2f, 6);
+
+            string senza = Crea(MX);
+            Console.WriteLine($"  senza tavolo -> {senza}");
+            Serve("senza tavolo no, e non consuma", senza.StartsWith("False") && Materiali());
+
+            var prima = s.IdVisti(EntityType.ConstructorTable);
+            s.Admin("build ConstructorTable 300 -290");
+            EntityState t = null;
+            s.Attendi(() => (t = s.PiuVicina(EntityType.ConstructorTable, 300f, PZ, prima)) != null, 8);
+            tavolo = t?.EntityId ?? 0;
+            Serve("il tavolo e' a 30 m", tavolo != 0);
+
+            string terra = Crea(PX + 2f);
+            Console.WriteLine($"  a terra -> {terra}");
+            Serve("a terra no, e non consuma", terra.StartsWith("False") && terra.Contains("acqua") && Materiali());
+
+            var barche = s.IdVisti(EntityType.Boat);
+            string mare = Crea(MX);
+            EntityState b = null;
+            s.Attendi(() => (b = s.PiuVicina(EntityType.Boat, MX, PZ, barche)) != null, 5);
+            barca = b?.EntityId ?? 0;
+            Serve($"in acqua si, e si vede ({mare})", mare.StartsWith("True") && barca != 0 && Dist(b.X, b.Z, MX, PZ) < 1f);
+            Serve("i materiali sono spesi", s.Attendi(() => s.Quanti(ItemType.Wood) == 0 && s.Quanti(ItemType.Leather) == 0, 3));
+        }
+        finally
+        {
+            if (barca != 0) s.Admin($"remove {barca}");
+            if (tavolo != 0) s.Admin($"remove {tavolo}");
+            s.Admin("clearinv");
+            s.Attendi(() => false, 0.5);
+        }
+        if (ok) Console.WriteLine("  OK: la barca si mette in mare anche col tavolo nel campo");
+        return ok;
+    }
+
     // Il digiuno conta da quando si gioca, si salva con chi gioca e si rinasce
     // sazi. Prima partiva dall'accensione del server: dopo 72 ore chi entrava
     // senza cibo moriva di fame all'istante.
