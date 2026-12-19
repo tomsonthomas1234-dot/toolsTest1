@@ -3968,15 +3968,22 @@ static class Regole
         if (!(spostoLento < 1.5f)) Male("un lupo rallentato del 90% deve muoversi appena");
         if (!(spostoNormale > 2.5f)) Male("finito il rallentamento il lupo deve tornare al suo passo");
 
-        // danno nel tempo che uccide: il bottino del lupo va ad A.
+        // danno nel tempo che uccide: il bottino resta nella carcassa (19
+        // dicembre), e A lo raccoglie.
         a.ChiediAdmin("segnoprova si", "segno di prova: ");
         int pelliPrima = a.Quanti(ItemType.RawHide);
         Effetto(a, $"sanguina 1000 2 {idLupo}");
         bool lupoMorto = Aspetta(() => Effetto(a, $"stato {idLupo}").StartsWith("errore"), 4);
+        ulong.TryParse(idLupo, out ulong carcassa);
+        EntityState caduto = null;
+        Aspetta(() => { lock (a.Mondo) return a.Mondo.TryGetValue(carcassa, out caduto) && (caduto.Flags & AnimalState.Loot) != 0; }, 3);
+        if (caduto != null) a.Admin($"tp {(caduto.X + 1f).ToString(Inv)} {caduto.Z.ToString(Inv)}");
+        Pausa(0.4);
+        a.Raccogli(carcassa);
         bool pelli = Aspetta(() => a.Quanti(ItemType.RawHide) > pelliPrima, 3);
         Console.WriteLine($"  lupo con 1000 da perdere: {(lupoMorto ? "morto" : "vivo")} (atteso morto), pelli ad A {pelliPrima} -> {a.Quanti(ItemType.RawHide)}");
         if (!lupoMorto) Male("il danno nel tempo deve poter uccidere una creatura");
-        if (!pelli) Male("il bottino della creatura uccisa dal danno nel tempo deve andare a chi l'ha inflitto");
+        if (!pelli) Male("la creatura uccisa dal danno nel tempo deve lasciare il bottino nella carcassa");
         if (idLupo != "0") a.Admin($"remove {idLupo}");   // vivo o morto, non resta nel mondo di prova
 
         // Si lascia tutto pulito.
