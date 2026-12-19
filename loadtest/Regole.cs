@@ -40,6 +40,8 @@ sealed class Sonda : IDisposable
     }
 
     public ConsumeResultMsg UltimoConsumo;
+    public HungerStateMsg Fame;      // l'ultimo stato di fame e sete
+    public int FameRicevute;
     public ChestContentsMsg UltimoBaule;
     public WorldVitalityMapMsg UltimaVitalita;
     public MatchStateMsg UltimaPartita;
@@ -93,6 +95,11 @@ sealed class Sonda : IDisposable
 
     /// I messaggi di chat ricevuti, solo il testo, in ordine di arrivo.
     public readonly List<string> Chat = new();
+    /// Gli stessi, con chi li ha scritti (per i bot). Sotto lock (Chat).
+    public readonly List<ChatMsg> ChatIntera = new();
+
+    /// Un input solo, come ne manda il client 30 volte al secondo.
+    public void Input(InputMsg m) => Manda(NetMsgType.Input, m, DeliveryMethod.Unreliable);
 
     /// T3g: i testi che il server manda ai giocatori, raccolti da tutte le
     /// sonde del giro e senza doppioni: chat (tranne le risposte "admin"),
@@ -557,7 +564,8 @@ sealed class Sonda : IDisposable
                     case NetMsgType.Chat:
                     {
                         var c = MessagePack.MessagePackSerializer.Deserialize<ChatMsg>(env.Payload);
-                        lock (Chat) Chat.Add(c.Text ?? "");
+                        c.Text ??= "";
+                        lock (Chat) { Chat.Add(c.Text); ChatIntera.Add(c); }
                         if (c.SenderName != "admin") Testo(c.Text);
                         break;
                     }
@@ -609,6 +617,11 @@ sealed class Sonda : IDisposable
                         lock (Lanci) Lanci.Add(l);
                         break;
                     }
+
+                    case NetMsgType.HungerState:
+                        Fame = MessagePack.MessagePackSerializer.Deserialize<HungerStateMsg>(env.Payload);
+                        FameRicevute++;
+                        break;
 
                     case NetMsgType.ConsumeResult:
                         UltimoConsumo = MessagePack.MessagePackSerializer
@@ -5498,6 +5511,70 @@ static class Regole
     /// subito; la roba si prende con [E], una volta sola, e la puo' prendere
     /// anche un altro. A uccide, B raccoglie.
     /// </summary>
+    // Il digiuno conta da quando si gioca, si salva con chi gioca e si rinasce
+    // sazi. Prima partiva dall'accensione del server: dopo 72 ore chi entrava
+    // senza cibo moriva di fame all'istante.
+    public static bool FameESete(string token, string host, int port)
+    {
+        Console.WriteLine("--- fame e sete: il conto, mangiare e bere, il rientro, morire di fame");
+        bool ok = true;
+        void Serve(string cosa, bool vero)
+        {
+            Console.WriteLine($"  {cosa}: {(vero ? "si" : "NO")}");
+            if (!vero) { ok = false; Console.WriteLine($"  FALLITA: {cosa}"); }
+        }
+        var s = new Sonda(token, host, port);
+        try
+        {
+            if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' entrata in gioco"); return false; }
+            bool Stato(bool fame, bool sete, int malus) => s.Attendi(() =>
+                s.Fame is { } f && f.Fed == !fame && f.Hydrated == !sete && f.DebuffPct == malus, 6);
+
+            s.Admin("setfaction 2");
+            s.Admin("tp 330 -290");
+            s.Admin("clearinv");
+            s.Admin("digiuno 0");
+            Serve("sazio: nessun malus", Stato(false, false, 0));
+            s.Admin("digiuno 3");
+            Serve("tre ore senza niente: fame, sete, -30%", Stato(true, true, 30));
+            int prima = s.FameRicevute;
+            s.Attendi(() => false, 2);
+            Serve($"il server non lo ripete a ogni tick ({s.FameRicevute - prima} in 2 s)", s.FameRicevute - prima <= 1);
+
+            s.Admin("sethp 1000");
+            s.Admin("give Crop 1");
+            s.Admin("give Water 1");
+            s.Attendi(() => s.Quanti(ItemType.Crop) == 1, 5);
+            Serve("l'acqua si beve da sola, resta la fame", Stato(true, false, 25));
+            s.Mangia(ItemType.Crop);
+            Serve("mangia anche a vita piena e il malus sparisce", Stato(false, false, 0));
+
+            s.Admin("digiuno 70");
+            Serve("a 70 ore ne mancano 2", Stato(true, true, 30) && s.Fame.HoursUntilStarvation is > 1.5f and < 2.1f);
+            s.Dispose();
+            Thread.Sleep(1000);
+            s = new Sonda(token, host, port);
+            if (!s.AttendiPronta()) { Console.WriteLine("  FALLITA: la sonda non e' rientrata"); return false; }
+            Serve("uscire e rientrare non azzera il digiuno", Stato(true, true, 30) && s.Fame.HoursUntilStarvation is > 1.5f and < 2.1f);
+
+            bool Morto() => s.Visto(s.Id) is { } io && (io.Flags & PlayerFlags.Dead) != 0;
+            s.Admin("digiuno 73");
+            Serve("a 73 ore si muore di fame", s.Attendi(Morto, 6));
+            Serve("si rinasce", s.Attendi(() => !Morto(), 40));
+            s.Attendi(() => false, 2);
+            Serve("sazi, senza rimorire", !Morto() && Stato(false, false, 0));
+        }
+        finally
+        {
+            s.Admin("digiuno 0");
+            s.Admin("clearinv");
+            s.Attendi(() => false, 0.5);
+            s.Dispose();
+        }
+        if (ok) Console.WriteLine("  OK: fame e sete contano dal gioco e non dall'accensione del server");
+        return ok;
+    }
+
     public static bool Carcassa(string tokenA, string tokenB, string host, int port)
     {
         Console.WriteLine("--- carcassa: il bottino di un animale si raccoglie con [E]");

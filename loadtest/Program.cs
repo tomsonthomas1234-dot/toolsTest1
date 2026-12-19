@@ -16,6 +16,11 @@ using Precursori.Shared.Net;
 // manda perde la propria console. Prima di tutto il resto, niente account.
 if (args.Length == 2 && args[0] == "ctrlc") return CtrlC.Manda(int.Parse(args[1]));
 
+// I bot che giocano con te (BotGiocatori.cs): bot <quanti>|prova [host] [porta] [urlApi]
+bool modoBot = args.Length > 0 && args[0] == "bot";
+string[] argBot = modoBot ? args.Skip(1).ToArray() : Array.Empty<string>();
+if (modoBot) args = Array.Empty<string>();
+
 bool modoRegole = args.Length > 0 && args[0] == "regole";
 if (modoRegole) args = args.Skip(1).ToArray();
 
@@ -46,6 +51,7 @@ int seconds = args.Length > 1 ? int.Parse(args[1]) : 60;
 string host = args.Length > 2 ? args[2] : "127.0.0.1";
 int port    = args.Length > 3 ? int.Parse(args[3]) : 27015;
 string api  = args.Length > 4 ? args[4] : "http://127.0.0.1:5080";
+if (modoBot) api = argBot.Length > 3 ? argBot[3] : "http://127.0.0.1:5081";
 
 // Le prove sulle regole usano nomi propri: il banco le dichiara amministratrici
 // per poter preparare gli scenari, e non si vuole che quel potere finisca su un
@@ -53,13 +59,14 @@ string api  = args.Length > 4 ? args[4] : "http://127.0.0.1:5080";
 string prefisso = modoRegole || modoAdmin ? "sonda" : "carico";
 if (modoAdmin) { clients = 1; Console.WriteLine($"Modalita amministratore su {host}:{port}"); }
 else if (modoRegole) { clients = 5; if (metaPersistenza == null) Console.WriteLine($"Prova sulle regole su {host}:{port}"); }
-else Console.WriteLine($"Prova di carico: {clients} client per {seconds}s su {host}:{port}");
+else if (!modoBot) Console.WriteLine($"Prova di carico: {clients} client per {seconds}s su {host}:{port}");
 
 // ---- account -------------------------------------------------------------
 // Servono token veri: l'autenticazione e obbligatoria e provarla senza
 // significherebbe misurare un percorso che in produzione non esiste.
 var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
 var tokens = new List<string>(clients);
+if (modoBot) return BotInGioco.Vai(argBot, Accedi);
 
 for (int i = 0; i < clients; i++)
 {
@@ -224,6 +231,7 @@ if (modoRegole)
         ("combinazioni",            () => Regole.Combinazioni(tokens[1], host, port)),
         ("terra che si consuma",    () => Regole.TerraSiConsuma(tokens[1], host, port)),
         ("segno di prova",          () => Regole.SegnoDiProva(tokens[1], host, port)),
+        ("fame e sete",             () => Regole.FameESete(tokens[1], host, port)),
         ("carcassa",                () => Regole.Carcassa(tokens[1], tokens[0], host, port)),
         ("morire costa",            () => Regole.MorireCosta(tokens[1], host, port)),
         ("a terra contro le creature", () => Regole.ATerraControLeCreature(tokens[1], tokens[0], host, port)),
