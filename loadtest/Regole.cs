@@ -5536,7 +5536,7 @@ static class Regole
         const float PX = 330f, PZ = -290f;
         try
         {
-            s.Admin("setfaction 2");
+            s.Admin("setfaction 3");   // la 2 e' al tetto di strutture nel giro intero
             s.Admin($"tp {PX.ToString(Inv)} {PZ.ToString(Inv)}");
             s.Admin("clearinv");
             s.Admin("give StoneSword 1");
@@ -5610,7 +5610,7 @@ static class Regole
         }
         try
         {
-            s.Admin("setfaction 2");
+            s.Admin("setfaction 3");   // la 2 e' al tetto di strutture nel giro intero
             s.Admin("clearinv");
             s.Admin($"tp {PX.ToString(Inv)} {PZ.ToString(Inv)}");
             s.Admin("give Wood 6");
